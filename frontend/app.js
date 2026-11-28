@@ -1565,7 +1565,27 @@ function initBindings() {
 
   const readFileAsDataUrl = (file) => new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onload = () => {
+      const rawUrl = String(reader.result || "");
+      const img = new Image();
+      img.onload = () => {
+        if (img.width >= 900 || img.width <= 0) {
+          resolve(rawUrl);
+          return;
+        }
+        const scale = img.width < 420 ? 3 : 2;
+        const c = document.createElement("canvas");
+        c.width = img.width * scale;
+        c.height = img.height * scale;
+        const ctx = c.getContext("2d");
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        resolve(c.toDataURL("image/png"));
+      };
+      img.onerror = () => resolve(rawUrl);
+      img.src = rawUrl;
+    };
     reader.onerror = () => reject(new Error("Failed to read screenshot file"));
     reader.readAsDataURL(file);
   });

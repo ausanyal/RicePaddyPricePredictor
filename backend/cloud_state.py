@@ -149,15 +149,44 @@ def decode_base64_image(data_uri_or_b64: str) -> bytes:
     return raw
 
 
+def _preprocess_for_ocr(img_path: str) -> str:
+    """
+    Upscale narrow stitched WhatsApp thumbnails (e.g. 280-600px wide) to >=1050px width
+    with grayscale autocontrast + sharpening so Tesseract reads 6-8px green digits accurately.
+    """
+    try:
+        from PIL import Image, ImageFilter, ImageOps  # type: ignore
+
+        with Image.open(img_path) as im:
+            rgb = im.convert("RGB")
+            w, h = rgb.size
+            scale = 1
+            if w < 420:
+                scale = 3
+            elif w < 850:
+                scale = 2
+            if scale > 1:
+                resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.BICUBIC)
+                rgb = rgb.resize((w * scale, h * scale), resample)
+            gray = ImageOps.autocontrast(rgb.convert("L"), cutoff=1)
+            sharp = gray.filter(ImageFilter.SHARPEN)
+            out_path = img_path + ".prep.png"
+            sharp.save(out_path, format="PNG")
+            return out_path
+    except Exception:
+        return img_path
+
+
 def _ocr_single_file_tesseract(img_path: str) -> str:
     tess_bin = shutil.which("tesseract")
     if not tess_bin:
         raise RuntimeError("tesseract not installed")
+    prep_path = _preprocess_for_ocr(img_path)
     proc = subprocess.run(
-        [tess_bin, img_path, "stdout", "--oem", "1", "--psm", "6"],
+        [tess_bin, prep_path, "stdout", "--oem", "1", "--psm", "6"],
         capture_output=True,
         text=True,
-        timeout=20.0,
+        timeout=25.0,
         check=False,
     )
     if proc.returncode != 0:

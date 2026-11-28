@@ -452,8 +452,10 @@ _NON_HEADER_TOKENS = (
 
 
 def _detect_mandi_header_line(ln: str) -> Optional[Tuple[str, Dict[str, Any]]]:
-    lu = ln.upper().strip()
-    if not lu or len(lu) > 90:
+    # Strip trailing Hindi curly-brace glosses like "{खैर मंडी उत्तरप्रदेश}" before token/length checks
+    base_ln = re.sub(r"\{[^\}]*\}", "", ln.strip()).strip() or ln.strip()
+    lu = base_ln.upper().strip()
+    if not lu or len(lu) > 95:
         return None
     if any(tok in lu for tok in _NON_HEADER_TOKENS):
         return None
@@ -462,11 +464,20 @@ def _detect_mandi_header_line(ln: str) -> Optional[Tuple[str, Dict[str, Any]]]:
         matched = match_mandi(m_star.group(1).strip())
         if matched:
             return matched
-    if any(k in lu for k in ("MANDI", "APMC", "मंडी")):
-        matched = match_mandi(ln)
+    if any(k in lu for k in ("MANDI", "APMC", "मंडी")) or any(k in ln for k in ("मंडी",)):
+        matched = match_mandi(base_ln) or match_mandi(ln)
         if matched:
             return matched
     return None
+
+
+def _normalize_ocr_digits_in_price_span(s: str) -> str:
+    """Fix common OCR lookalikes (O->0, l/I->1) strictly inside 4-digit price spans."""
+    return re.sub(
+        r"(?<=\d)[OoIl](?=\d)|(?<=\b[3-6])[OoIl]{2,3}\b",
+        lambda m: m.group(0).translate(str.maketrans({"O": "0", "o": "0", "I": "1", "l": "1"})),
+        s,
+    )
 
 
 def _extract_paddy_from_section(
@@ -499,7 +510,8 @@ def _extract_paddy_from_section(
                 if not any(other in nxt for other in ("1718", "1121", "1509", "1401", "1847", "1885")):
                     probe = ln + " " + nxt
 
-            cleaned_probe = re.sub(r"\(\s*20\d{2}\s*\)", " ", probe)
+            cleaned_probe = _normalize_ocr_digits_in_price_span(probe)
+            cleaned_probe = re.sub(r"\(\s*20\d{2}\s*\)", " ", cleaned_probe)
             cleaned_probe = re.sub(r"\b(1718|1121|1509|1401|1847|1885|1692|202\d|203\d)\b", " ", cleaned_probe)
             cleaned_probe = re.sub(r"\d+\s*BAGS.*", "", cleaned_probe, flags=re.I)
             prices = [int(p) for p in re.findall(r"\b([2-6]\d{3})\b", cleaned_probe)]
@@ -624,6 +636,14 @@ def parse_whatsapp_corpus(raw_text: str, source_tag: str = "whatsapp_export") ->
         cur_mandi: Optional[Tuple[str, Dict[str, Any]]] = None
         cur_lines: List[str] = []
         for ln in lines:
+            lu_line = ln.upper()
+            # Message boundary markers close any open mandi section so quotes never bleed across stitched screenshots
+            if any(b_tok in lu_line for b_tok in ("INTERNATIONAL SMS", "CONTACT FOR WHATSAPP", "FORWARDED")):
+                if cur_mandi is not None and cur_lines:
+                    sections.append((cur_mandi[0], cur_mandi[1], cur_lines))
+                cur_mandi = None
+                cur_lines = []
+                continue
             hdr_hit = _detect_mandi_header_line(ln)
             if hdr_hit is not None:
                 if cur_mandi is not None and cur_lines:
