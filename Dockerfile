@@ -10,6 +10,8 @@ WORKDIR /app
 
 COPY backend/ ./backend/
 COPY frontend/ ./frontend/
+COPY docs/ ./docs/
+COPY scripts/ ./scripts/
 COPY tests/ ./tests/
 COPY data/seed_market_data.json.gz ./data/seed_market_data.json.gz
 COPY README.md ./README.md

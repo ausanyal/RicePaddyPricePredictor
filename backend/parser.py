@@ -185,6 +185,42 @@ MANDI_DIRECTORY: Dict[str, Dict[str, Any]] = {
         "dist_km": {"aligarh": 265, "bulandshahr": 330, "mathura": 255, "bareilly": 310},
         "aliases": ["JALAUN", "JALUAN", "MOTH MANDI", "BABERU", "RAJAPUR", "KARVI", "CHIRGAON"],
     },
+    "MAINPURI": {
+        "name": "Mainpuri Mandi", "district": "Mainpuri", "state": "UP", "region": "Western UP",
+        "is_western_up": 1, "lat": 27.2352, "lon": 79.0277,
+        "dist_km": {"aligarh": 138, "bulandshahr": 205, "mathura": 160, "bareilly": 155},
+        "aliases": ["MAINPURI", "MAINPURI MANDI", "मैनपुरी", "मैनपुरी मंडी"],
+    },
+    "SAHARANPUR": {
+        "name": "Saharanpur Mandi", "district": "Saharanpur", "state": "UP", "region": "Western UP",
+        "is_western_up": 1, "lat": 29.9680, "lon": 77.5552,
+        "dist_km": {"aligarh": 275, "bulandshahr": 205, "mathura": 320, "bareilly": 305},
+        "aliases": ["SAHARANPUR", "SAHARANPUR MANDI", "सहारनपुर", "सहारनपुर मंडी"],
+    },
+    "SHAMLI": {
+        "name": "Shamli Mandi", "district": "Shamli", "state": "UP", "region": "Western UP",
+        "is_western_up": 1, "lat": 29.4493, "lon": 77.3128,
+        "dist_km": {"aligarh": 220, "bulandshahr": 150, "mathura": 255, "bareilly": 280},
+        "aliases": ["SHAMLI", "SHAMLI MANDI", "शामली", "शामली मंडी"],
+    },
+    "MUZAFFARNAGAR": {
+        "name": "Muzaffarnagar Mandi", "district": "Muzaffarnagar", "state": "UP", "region": "Western UP",
+        "is_western_up": 1, "lat": 29.4727, "lon": 77.7085,
+        "dist_km": {"aligarh": 210, "bulandshahr": 142, "mathura": 260, "bareilly": 245},
+        "aliases": ["MUZAFFARNAGAR", "MUZAFFAR NAGAR", "MUZAFFARNAGAR MANDI", "मुजफ्फरनगर", "मुज़फ़्फ़रनगर"],
+    },
+    "MEERUT": {
+        "name": "Meerut Mandi", "district": "Meerut", "state": "UP", "region": "Western UP",
+        "is_western_up": 1, "lat": 28.9845, "lon": 77.7064,
+        "dist_km": {"aligarh": 148, "bulandshahr": 78, "mathura": 195, "bareilly": 215},
+        "aliases": ["MEERUT", "MEERUT MANDI", "मेरठ", "मेरठ मंडी"],
+    },
+    "PILIBHIT": {
+        "name": "Pilibhit Mandi", "district": "Pilibhit", "state": "UP", "region": "Western UP",
+        "is_western_up": 1, "lat": 28.6312, "lon": 79.8044,
+        "dist_km": {"aligarh": 225, "bulandshahr": 230, "mathura": 285, "bareilly": 54},
+        "aliases": ["PILIBHIT", "PILIBHIT MANDI", "पीलीभीत", "पीलीभीत मंडी"],
+    },
 
     # --- BELLWETHER LEAD-LAG MANDIS (DELHI / HARYANA / PUNJAB / RJ / MP) ---
     "NARELA": {
@@ -263,27 +299,30 @@ KNOWN_BUYERS = [
 ]
 
 
+def _parse_dmy(d: int, mo: int, y: int) -> Optional[str]:
+    if y < 100:
+        y += 2000
+    if mo > 12 and 1 <= d <= 12:
+        d, mo = mo, d
+    try:
+        return dt.date(y, mo, d).isoformat()
+    except ValueError:
+        return None
+
+
 def parse_whatsapp_date(ts_date: str, body: str) -> str:
     """Resolve ISO YYYY-MM-DD date from DATED header or WhatsApp message timestamp."""
     m = re.search(r"DATED[-:\s]*(\d{1,2})[/\-]+(\d{1,2})[/\-]+(\d{2,4})", body, re.I)
     if m:
-        d, mo, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
-        if y < 100:
-            y += 2000
-        try:
-            return dt.date(y, mo, d).isoformat()
-        except ValueError:
-            pass
+        parsed = _parse_dmy(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        if parsed:
+            return parsed
     parts = re.split(r"[/\-]", ts_date.strip())
     if len(parts) == 3:
-        d, mo, y = int(parts[0]), int(parts[1]), int(parts[2])
-        if y < 100:
-            y += 2000
-        try:
-            return dt.date(y, mo, d).isoformat()
-        except ValueError:
-            pass
-    return "2026-11-27"
+        parsed = _parse_dmy(int(parts[0]), int(parts[1]), int(parts[2]))
+        if parsed:
+            return parsed
+    return dt.date.today().isoformat()
 
 
 def match_mandi(header_text: str) -> Optional[Tuple[str, Dict[str, Any]]]:
@@ -295,6 +334,15 @@ def match_mandi(header_text: str) -> Optional[Tuple[str, Dict[str, Any]]]:
         for alias in meta["aliases"]:
             if alias.upper() in hu:
                 return code, meta
+    # Match bare mandi key names (e.g., Agmarknet market="Khair" without "MANDI" suffix)
+    for code, meta in MANDI_DIRECTORY.items():
+        if code == "BILASPUR_UP":
+            if re.search(r"\bBILASPUR\b", hu) and (re.search(r"\bUP\b", hu) or "UTTAR" in hu):
+                return code, meta
+            continue
+        code_pat = r"\b" + re.escape(code.replace("_", " ")) + r"\b"
+        if re.search(code_pat, hu):
+            return code, meta
     # Fallback generic UP check
     if any(k in hu for k in ["MANDI-UP", "MANDI (UP)", "UTTARPARDESH", "UTTAR PRADESH", "उत्तरप्रदेश"]):
         clean_name = re.sub(r"\{.*?\}", "", header_text).replace("*", "").strip().title()
@@ -332,10 +380,28 @@ def extract_arrival_bags(lines: List[str]) -> Optional[int]:
 
 
 def extract_price_delta(text: str) -> float:
-    m = re.search(r"([+\-])\s*\(?\s*([+\-]?\d{1,3})\s*\)?", text)
+    # Strip 4-5 digit price/variety ranges (e.g., 4400-4550, 9500-10200, 1718-1885, 4300-(4400), 4700+5095)
+    cleaned = re.sub(r"\b\d{4,5}\s*[-–/+]\s*\(?\s*\d{4,5}\s*\)?\b", " ", text)
+    # Strip ISO YYYY-MM-DD / YYYY/MM/DD dates, DD-MM-YYYY dates, alpha-numeric tokens (e.g., DP-1401),
+    # percentage ranges / percentages (e.g., 12-14%, 14.5-16.5%, 15%), and arrival bag ranges
+    cleaned = re.sub(r"\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b", " ", cleaned)
+    cleaned = re.sub(r"\b\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b", " ", cleaned)
+    cleaned = re.sub(r"\b[A-Z]+-\d+\b", " ", cleaned, flags=re.I)
+    cleaned = re.sub(r"\b\d+(?:\.\d+)?\s*[-–/]\s*\d+(?:\.\d+)?\s*%", " ", cleaned)
+    cleaned = re.sub(r"\b\d+(?:\.\d+)?\s*%", " ", cleaned)
+    cleaned = re.sub(
+        r"\b\d+(?:\.\d+)?\s*[-–/]\s*\d+(?:\.\d+)?\s*(?:MT|TONS?|KG|QTL|BAGS?)\b",
+        " ",
+        cleaned,
+        flags=re.I,
+    )
+    cleaned = re.sub(r"\b\d+(?:\s*[-–/]\s*\d+)?\s*BAGS\b", " ", cleaned, flags=re.I)
+    m = re.search(r"([+\-])[\s(]*([+\-]?\d{1,3})(?!\d)\s*\)?", cleaned)
     if m:
         sign = -1.0 if m.group(1) == "-" or m.group(2).startswith("-") else 1.0
         val = abs(float(m.group(2)))
+        if val == 0.0:
+            return 0.0
         return sign * val if val <= 500 else 0.0
     return 0.0
 
@@ -347,11 +413,28 @@ def parse_whatsapp_corpus(raw_text: str, source_tag: str = "whatsapp_export") ->
       - rice_quotes
       - market_events
     """
-    msg_pat = re.compile(
-        r"^(\d{1,2}/\d{1,2}/\d{2,4}),\s*(\d{1,2}:\d{2}\s*[ap]m)\s*-\s*([^:]+):\s*(.*?)(?=^\d{1,2}/\d{1,2}/\d{2,4},\s*\d{1,2}:\d{2}\s*[ap]m\s*-|\Z)",
-        re.M | re.S | re.I,
+    raw_text = raw_text.replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff")
+    # Match Android 12h, Android 24h (with optional seconds), and iOS bracketed [DD/MM/YY, HH:MM:SS AM/PM] headers
+    header_pat = re.compile(
+        r"^[\ufeff\u200e\u200f]*"
+        r"(?:"
+        r"\[(\d{1,2}[/\-]\d{1,2}[/\-]\d{2,4}),\s*(\d{1,2}:\d{2}(?::\d{2})?(?:[\s\u202f\xa0]*[ap]m)?)\]\s*([^:\n]+):"
+        r"|"
+        r"(\d{1,2}[/\-]\d{1,2}[/\-]\d{2,4}),\s*(\d{1,2}:\d{2}(?::\d{2})?(?:[\s\u202f\xa0]*[ap]m)?)\s*-\s*([^:\n]+):"
+        r")\s*",
+        re.M | re.I,
     )
-    matches = msg_pat.findall(raw_text)
+    hdr_matches = list(header_pat.finditer(raw_text))
+    matches: List[Tuple[str, str, str, str]] = []
+    for idx, hm in enumerate(hdr_matches):
+        ts_date = (hm.group(1) or hm.group(4) or "").strip()
+        ts_time = (hm.group(2) or hm.group(5) or "").strip()
+        sender = (hm.group(3) or hm.group(6) or "").strip()
+        start_pos = hm.end()
+        end_pos = hdr_matches[idx + 1].start() if idx + 1 < len(hdr_matches) else len(raw_text)
+        body = raw_text[start_pos:end_pos].strip()
+        matches.append((ts_date, ts_time, sender, body))
+
     # If user pasted raw broker message(s) without WhatsApp timestamp prefix, wrap as today's message
     if not matches and raw_text.strip():
         today_str = dt.date.today().strftime("%d/%m/%Y")
@@ -397,10 +480,16 @@ def parse_whatsapp_corpus(raw_text: str, source_tag: str = "whatsapp_export") ->
         # 3. Check Mandi Paddy Dispatch
         m_hdr = re.search(r"\*([^\*\n]*MANDI[^\*\n]*)\*", body, re.I)
         if not m_hdr:
-            # Also catch "*RAJAPUR (UTTARPARDESH)*" style mandi blocks containing PADDY
+            # Also catch "*RAJAPUR (UTTARPARDESH)*" style mandi blocks containing PADDY/COMBINED/HATH
             m_alt = re.search(r"\*([A-Z\s]+?\((?:UTTARPARDESH|UTTAR PRADESH|UP|HARYANA|PUNJAB|MP)\))\*", body, re.I)
-            if m_alt and "PADDY" in body_upper:
+            if m_alt and any(k in body_upper for k in ("PADDY", "COMBINED", "HATH")):
                 m_hdr = m_alt
+        if not m_hdr and any(k in body_upper for k in ("PADDY", "COMBINED", "HATH")):
+            # Catch "*MAINPURI*", "*PILIBHIT*", etc. when match_mandi succeeds
+            for m_cand in re.finditer(r"\*([^\*\n]{3,55})\*", body):
+                if match_mandi(m_cand.group(1)):
+                    m_hdr = m_cand
+                    break
 
         if m_hdr:
             hdr_str = m_hdr.group(1).strip()
@@ -428,8 +517,9 @@ def parse_whatsapp_corpus(raw_text: str, source_tag: str = "whatsapp_export") ->
                             if not any(other in nxt for other in ("1718", "1121", "1509", "1401", "1847", "1885")):
                                 probe = ln + " " + nxt
 
-                        # Remove variety token before extracting 4-digit prices so 1718/1509/1121/1847 aren't mistaken for prices
-                        cleaned_probe = re.sub(r"\b(1718|1121|1509|1401|1847|1885|1692|2024|2025|2026)\b", " ", probe)
+                        # Remove variety & 2020-2039 year tokens before extracting 4-digit prices so 1718/1509/2027 aren't mistaken for prices
+                        cleaned_probe = re.sub(r"\(\s*20\d{2}\s*\)", " ", probe)
+                        cleaned_probe = re.sub(r"\b(1718|1121|1509|1401|1847|1885|1692|202\d|203\d)\b", " ", cleaned_probe)
                         # Strip arrival bag numbers if accidentally on same line
                         cleaned_probe = re.sub(r"\d+\s*BAGS.*", "", cleaned_probe, flags=re.I)
                         prices = [int(p) for p in re.findall(r"\b([2-6]\d{3})\b", cleaned_probe)]
@@ -514,7 +604,8 @@ def parse_whatsapp_corpus(raw_text: str, source_tag: str = "whatsapp_export") ->
                     else:
                         continue
 
-                    cleaned_ln = re.sub(r"\b(1718|1121|1509|1401|1847|1885|2024|2025|2026)\b", " ", lu)
+                    cleaned_ln = re.sub(r"\(\s*20\d{2}\s*\)", " ", lu)
+                    cleaned_ln = re.sub(r"\b(1718|1121|1509|1401|1847|1885|202\d|203\d)\b", " ", cleaned_ln)
                     prices = [int(p) for p in re.findall(r"\b([6-9]\d{3}|1[0-3]\d{3})\b", cleaned_ln)]
                     if not prices:
                         continue

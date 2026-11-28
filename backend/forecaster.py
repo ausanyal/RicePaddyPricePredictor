@@ -18,7 +18,7 @@ import sqlite3
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Tuple
 
-from .database import DB_PATH, get_connection
+from .database import DB_PATH, get_connection, max_allowed_market_date
 from .historical_scraper import days_until_next_ramadan, ramadan_restock_impulse
 from .parser import MANDI_DIRECTORY
 
@@ -28,6 +28,20 @@ ASSET_LABELS = {
     "rice_sella_up": "White / Creamy Sella Rice",
     "rice_golden_sella_up": "Golden Sella Rice",
 }
+
+REAL_DATA_SOURCES = frozenset({
+    "whatsapp_direct",
+    "whatsapp_bellwether_parity",
+    "whatsapp_hath_spread_adjusted",
+    "whatsapp_plus_sntc_verified",
+    "live_api_verified",
+    "historical_api_grounded",
+})
+
+SYNTHETIC_DATA_SOURCES = frozenset({
+    "regime_backfill",
+    "historical_regime_backfill",
+})
 
 # Default Mill Mass-Balance & Costing Parameters per Variety (100 kg Combine Paddy Input)
 # Calibrated for a modern 4-6 TPH Sortex + Parboiling Sella Plant in Western UP
@@ -274,6 +288,123 @@ class BoostedDepth2Ensemble:
         return self.base_val + self.lr * sum(self._eval_tree(t, x) for t in self.trees)
 
 
+def _solve_weighted_ridge_from_stats(
+    W: float,
+    S: List[float],
+    Q: List[List[float]],
+    R: List[float],
+    Sy: float,
+    l2_penalty: float,
+) -> Tuple[List[float], List[float], List[float]]:
+    """
+    Exact standardized weighted Ridge solver using running sufficient statistics:
+      W  = sum w_i
+      S  = sum w_i x_i
+      Q  = sum w_i x_i x_i^T
+      R  = sum w_i x_i y_i
+      Sy = sum w_i y_i
+    Runs in O(p^3) per step regardless of sample size N.
+    """
+    p = len(S)
+    means = [0.0] * p
+    stds = [1.0] * p
+    inv_w = 1.0 / max(1e-9, W)
+
+    for j in range(1, p):
+        m = S[j] * inv_w
+        means[j] = m
+        var = max(0.0, Q[j][j] * inv_w - m * m)
+        stds[j] = math.sqrt(var) if var > 1e-9 else 1.0
+
+    A = [[0.0] * p for _ in range(p)]
+    b = [0.0] * p
+
+    A[0][0] = W + 0.05 * l2_penalty
+    b[0] = Sy
+
+    for j in range(1, p):
+        mj = means[j]
+        sj = stds[j]
+        b[j] = (R[j] - mj * Sy) / sj
+        for k in range(j, p):
+            mk = means[k]
+            sk = stds[k]
+            val = (Q[j][k] - mj * S[k] - mk * S[j] + W * mj * mk) / (sj * sk)
+            if j == k:
+                val += l2_penalty
+            A[j][k] = val
+            A[k][j] = val
+
+    aug = [A[i][:] + [b[i]] for i in range(p)]
+    for col in range(p):
+        piv = max(range(col, p), key=lambda r: abs(aug[r][col]))
+        aug[col], aug[piv] = aug[piv], aug[col]
+        denom = aug[col][col]
+        if abs(denom) < 1e-12:
+            continue
+        for r in range(col + 1, p):
+            factor = aug[r][col] / denom
+            for c in range(col, p + 1):
+                aug[r][c] -= factor * aug[col][c]
+
+    w = [0.0] * p
+    for i in range(p - 1, -1, -1):
+        denom = aug[i][i]
+        if abs(denom) < 1e-12:
+            w[i] = 0.0
+        else:
+            s_val = aug[i][p] - sum(aug[i][j] * w[j] for j in range(i + 1, p))
+            w[i] = s_val / denom
+
+    return w, means, stds
+
+
+def _compute_confidence_tier(
+    n_eval_real: int,
+    skill_pct: float,
+    emp_cov_pct: float,
+    horizon_days: int,
+    naive_rmse: Optional[float] = None,
+) -> Tuple[str, str]:
+    """
+    Honest out-of-sample confidence tiering:
+      - "Low" if n_eval_real < 15 OR skill_vs_naive_pct < 0 OR empirical_coverage_pct < 65% OR zero-variance series
+      - "High" ONLY if n_eval_real >= 60 AND skill_vs_naive_pct >= 5.0 AND 68 <= empirical_coverage_pct <= 92
+      - "Moderate" otherwise
+    """
+    if n_eval_real == 0:
+        return (
+            "Low",
+            f"0 real OOS pairs at {horizon_days}D; using causal sigma_1d * sqrt({horizon_days}) conformal dispersion fallback.",
+        )
+    if naive_rmse is not None and naive_rmse <= 1e-6:
+        return (
+            "Low",
+            f"Degenerate zero-variance series at {horizon_days}D (Naive RW RMSE=0); cannot validate predictive skill.",
+        )
+    if n_eval_real < 15 or skill_pct < 0.0 or emp_cov_pct < 65.0:
+        reasons = []
+        if n_eval_real < 15:
+            reasons.append(f"limited real OOS sample (n={n_eval_real} < 15)")
+        if skill_pct < 0.0:
+            reasons.append(f"negative OOS skill vs Naive RW ({skill_pct:+.1f}%)")
+        if emp_cov_pct < 65.0:
+            reasons.append(f"low OOS coverage ({emp_cov_pct:.1f}% < 65%)")
+        return (
+            "Low",
+            f"Honest Low confidence at {horizon_days}D: {', '.join(reasons)}; empirical coverage {emp_cov_pct:.1f}% across {n_eval_real} real OOS pairs.",
+        )
+    if n_eval_real >= 60 and skill_pct >= 5.0 and 68.0 <= emp_cov_pct <= 92.0:
+        return (
+            "High",
+            f"High confidence at {horizon_days}D: {skill_pct:+.1f}% skill vs Naive RW and {emp_cov_pct:.1f}% OOS coverage over {n_eval_real} real pairs.",
+        )
+    return (
+        "Moderate",
+        f"Moderate confidence at {horizon_days}D: {skill_pct:+.1f}% skill vs Naive RW and {emp_cov_pct:.1f}% OOS coverage over {n_eval_real} real pairs (High requires n>=60 & skill>=+5%).",
+    )
+
+
 # ---------- Feature Engineering & Multi-Horizon Ensemble ----------
 
 FEATURE_NAMES = [
@@ -332,8 +463,8 @@ def build_feature_vector(rows: List[Dict[str, Any]], idx: int, target_col: str, 
     cyc_sin = math.sin(2.0 * math.pi * doy / 365.25)
     cyc_cos = math.cos(2.0 * math.pi * doy / 365.25)
 
-    # 6. USD/INR relative to 3Y trend baseline (88.0)
-    fx_cushion = float(cur["usd_inr"]) - 88.0
+    # 6. Stationary 30-day USD/INR FX momentum (avoids non-stationary level extrapolation)
+    fx_cushion = float(cur["usd_inr"]) - float(rows[max(0, idx - 30)]["usd_inr"])
 
     # 7. Rolling 7d Exporter Vyapar + Broker Sentiment Pulse
     vyapar_7d = sum(float(rows[max(0, idx - k)]["exporter_deals"]) for k in range(7)) / 7.0
@@ -359,15 +490,129 @@ def build_feature_vector(rows: List[Dict[str, Any]], idx: int, target_col: str, 
 HORIZON_GRID = [1, 7, 14, 30, 60, 90]
 
 
+def _empty_variety_fallback(variety: str) -> Dict[str, Any]:
+    defaults_map = {
+        "1718": {"paddy_combine_up": 4500.0, "rice_sella_up": 8850.0, "rice_golden_sella_up": 9550.0},
+        "1121": {"paddy_combine_up": 5000.0, "rice_sella_up": 9550.0, "rice_golden_sella_up": 10500.0},
+        "1509": {"paddy_combine_up": 4050.0, "rice_sella_up": 8450.0, "rice_golden_sella_up": 9250.0},
+    }
+    spots = defaults_map.get(variety, defaults_map["1718"])
+    today_d = dt.date.today()
+    today_str = today_d.isoformat()
+    assets_out: Dict[str, Any] = {}
+    for target_col, spot_price in spots.items():
+        horizon_bt: Dict[int, Dict[str, Any]] = {}
+        horizon_forecasts: Dict[int, Dict[str, Any]] = {}
+        for h in HORIZON_GRID:
+            q_h = round(max(45.0, 1.2816 * max(35.0, 0.015 * spot_price) * math.sqrt(h)), 1)
+            p10 = round(spot_price - q_h, 1)
+            p90 = round(spot_price + q_h, 1)
+            tier, note = _compute_confidence_tier(0, 0.0, 80.0, h)
+            horizon_bt[h] = {
+                "horizon_days": h,
+                "mape_pct": 0.0,
+                "rmse_inr": 0.0,
+                "model_rmse_inr": 0.0,
+                "naive_rmse_inr": 0.0,
+                "skill_vs_naive_pct": 0.0,
+                "directional_accuracy_pct": 0.0,
+                "empirical_coverage_pct": 80.0,
+                "conformal_coverage_pct": 80.0,
+                "nominal_coverage_pct": 80.0,
+                "n_eval_real": 0,
+                "n_eval_total": 0,
+                "confidence_tier": tier,
+                "confidence_note": note,
+            }
+            horizon_forecasts[h] = {
+                "horizon_days": h,
+                "target_date": (today_d + dt.timedelta(days=h)).isoformat(),
+                "p10_bear": p10,
+                "p50_base": spot_price,
+                "p90_bull": p90,
+                "delta_inr": 0.0,
+                "delta_pct": 0.0,
+                "point_inr": spot_price,
+                "pct_change": 0.0,
+                "p10_inr": p10,
+                "p90_inr": p90,
+                "band_half_width_inr": q_h,
+                "naive_rmse_inr": 0.0,
+                "model_rmse_inr": 0.0,
+                "skill_vs_naive_pct": 0.0,
+                "empirical_coverage_pct": 80.0,
+                "n_eval_real": 0,
+                "n_eval_total": 0,
+            }
+        q_90 = horizon_forecasts[90]["band_half_width_inr"]
+        daily_curve = [
+            {
+                "day": d_step,
+                "date": (today_d + dt.timedelta(days=d_step)).isoformat(),
+                "p10": round(spot_price - q_90 * math.sqrt(d_step / 90.0), 1),
+                "p50": spot_price,
+                "p90": round(spot_price + q_90 * math.sqrt(d_step / 90.0), 1),
+            }
+            for d_step in range(1, 91)
+        ]
+        bt_14 = horizon_bt[14]
+        backtest_out: Dict[str, Any] = {
+            "horizon_days_primary": 14,
+            "model_rmse_inr": 0.0,
+            "rmse_inr": 0.0,
+            "naive_rmse_inr": 0.0,
+            "skill_vs_naive_pct": 0.0,
+            "directional_accuracy_pct": 0.0,
+            "empirical_coverage_pct": 80.0,
+            "conformal_coverage_pct": 80.0,
+            "nominal_coverage_pct": 80.0,
+            "n_eval_real": 0,
+            "n_eval_total": 0,
+            "confidence_tier": bt_14["confidence_tier"],
+            "confidence_note": bt_14["confidence_note"],
+            "mape_pct": 0.0,
+        }
+        for hk in (7, 14, 30, 60, 90):
+            backtest_out[f"{hk}d"] = horizon_bt[hk]
+        drivers = [{"driver": "Insufficient Historical Rows (Fallback)", "impact_inr": 0.0}]
+        assets_out[target_col] = {
+            "asset_key": target_col,
+            "label": ASSET_LABELS[target_col],
+            "spot_price": spot_price,
+            "spot_date": today_str,
+            "change_7d_inr": 0.0,
+            "change_7d_pct": 0.0,
+            "change_30d_inr": 0.0,
+            "change_30d_pct": 0.0,
+            "horizons": {f"{h}d": horizon_forecasts[h] for h in (7, 14, 30, 60, 90)},
+            "horizon_ladder": [horizon_forecasts[h] for h in HORIZON_GRID],
+            "daily_forecast_curve": daily_curve,
+            "drivers_30d": drivers,
+            "drivers": drivers,
+            "backtest": backtest_out,
+            "backtest_curve_14d": [],
+            "recommendation": {
+                "verdict": "BUY ON MANDI DIPS" if target_col == "paddy_combine_up" else "BOOK EX-MILL PROFITS ON RALLIES",
+                "rationale": "Insufficient historical data for walk-forward calibration; using baseline dispersion fallback.",
+            },
+        }
+    return assets_out
+
+
 def train_and_forecast_variety(rows: List[Dict[str, Any]], variety: str) -> Dict[str, Any]:
     """
-    Runs direct multi-horizon training, walk-forward backtesting (last 120 days out-of-sample),
-    Split Conformal P10/P50/P90 interval calibration, and 90-day forward curve generation
-    across Combine Paddy, Creamy Sella, and Golden Sella for a given Basmati variety.
+    Runs strictly causal expanding/rolling walk-forward direct multi-horizon forecasting
+    with Incremental Weighted Ridge, strictly prior real-data OOS shrinkage toward Naive RW,
+    Adaptive Conformal Inference (ACI) + causal Bayesian sigma_1d * sqrt(h) dispersion fallback/floor,
+    monotonic horizon coherence across [1, 7, 14, 30, 60, 90], and honest OOS backtest metrics.
     """
+    if not rows:
+        return _empty_variety_fallback(variety)
     n = len(rows)
     latest_row = rows[-1]
     latest_date = dt.date.fromisoformat(latest_row["series_date"])
+    is_real = [str(r.get("data_source") or "") in REAL_DATA_SOURCES for r in rows]
+    p_dim = len(FEATURE_NAMES)
 
     assets_out: Dict[str, Any] = {}
 
@@ -376,150 +621,318 @@ def train_and_forecast_variety(rows: List[Dict[str, Any]], variety: str) -> Dict
         prev_7d = float(rows[-8][target_col]) if n >= 8 else spot_price
         prev_30d = float(rows[-31][target_col]) if n >= 31 else spot_price
 
-        horizon_forecasts: Dict[int, Dict[str, Any]] = {}
-        backtest_metrics: Dict[str, Any] = {}
+        # Strictly causal 1D real variance prefix sums
+        sq1_real = [0.0] * n
+        cnt1_real = [0] * n
+        for i in range(1, n):
+            sq1_real[i] = sq1_real[i - 1]
+            cnt1_real[i] = cnt1_real[i - 1]
+            if is_real[i] and is_real[i - 1]:
+                d1 = float(rows[i][target_col]) - float(rows[i - 1][target_col])
+                sq1_real[i] += d1 * d1
+                cnt1_real[i] += 1
+
+        d_live: Dict[int, float] = {}
+        q_live_raw: Dict[int, float] = {}
+        contribs_live: Dict[int, List[float]] = {}
+        shrink_live: Dict[int, float] = {}
+        horizon_bt: Dict[int, Dict[str, Any]] = {}
         backtest_series_14d: List[Dict[str, Any]] = []
-        primary_drivers_30d: List[Dict[str, Any]] = []
 
         for h in HORIZON_GRID:
-            # Build supervised direct-forecasting pairs (idx -> idx + h), predicting delta y = P_{t+h} - P_t
-            start_i = 30
+            feats = [build_feature_vector(rows, i, target_col, h) for i in range(n)]
+            start_i = min(30, max(10, n // 5))
             end_i = n - h
-            X_all: List[List[float]] = []
-            y_delta: List[float] = []
-            pair_indices: List[int] = []
 
-            for i in range(start_i, end_i):
-                # Use stride 3 on smooth 2023-2025 historical regime backfill and stride 1 on high-frequency 2026 rows
-                if i < end_i - 220 and (i % 3 != 0):
-                    continue
-                X_all.append(build_feature_vector(rows, i, target_col, h))
-                y_delta.append(float(rows[i + h][target_col]) - float(rows[i][target_col]))
-                pair_indices.append(i)
-
-            # Walk-Forward Out-of-Sample Calibration Split (last 90 valid daily pairs strictly held out)
-            cal_size = min(90, max(35, len(X_all) // 5))
-            split_idx = len(X_all) - cal_size
-
-            X_tr, y_tr = X_all[:split_idx], y_delta[:split_idx]
-            X_cal, y_cal = X_all[split_idx:], y_delta[split_idx:]
-            cal_row_idxs = pair_indices[split_idx:]
-
-            # Fit Ridge HAR-X/VECM + GBDT on training split for genuine out-of-sample evaluation
-            w_val, m_val, s_val = solve_ridge_system(X_tr, y_tr, l2_penalty=12.0)
-            gbdt_val = BoostedDepth2Ensemble(n_estimators=12, lr=0.14, min_leaf=14)
-            gbdt_val.fit(X_tr, y_tr)
-
-            abs_resids: List[float] = []
-            signed_resids: List[float] = []
-            sq_errors: List[float] = []
-            naive_sq_errors: List[float] = []
-            pct_errors: List[float] = []
-            dir_hits = 0
-
-            for k, x_c in enumerate(X_cal):
-                r_idx = cal_row_idxs[k]
-                base_p = float(rows[r_idx][target_col])
-                actual_p = base_p + y_cal[k]
-
-                d_ridge, _ = predict_ridge_one(x_c, w_val, m_val, s_val)
-                d_gbdt = gbdt_val.predict_one(x_c)
-                # Seasonal same-window historical delta from 1 year & 2 years prior
-                d_analog = 0.0
-                if r_idx - 365 >= 0 and r_idx - 365 + h < n:
-                    d_analog = float(rows[r_idx - 365 + h][target_col]) - float(rows[r_idx - 365][target_col])
-
-                pred_delta = 0.52 * d_ridge + 0.30 * d_gbdt + 0.18 * d_analog
-                pred_p = base_p + pred_delta
-
-                err = actual_p - pred_p
-                abs_resids.append(abs(err))
-                signed_resids.append(err)
-                sq_errors.append(err * err)
-                naive_sq_errors.append((actual_p - base_p) ** 2)
-                pct_errors.append(abs(err) / max(1.0, actual_p) * 100.0)
-                if (pred_delta >= 0 and y_cal[k] >= 0) or (pred_delta < 0 and y_cal[k] < 0):
-                    dir_hits += 1
-
-                if h == 14 and k % 2 == 0:
-                    backtest_series_14d.append({
-                        "target_date": rows[r_idx + h]["series_date"],
-                        "actual": round(actual_p, 1),
-                        "predicted": round(pred_p, 1),
-                        "naive": round(base_p, 1),
-                    })
-
-            # Conformal 80% interval quantile (P10 .. P90) from out-of-sample absolute residuals
-            sorted_abs = sorted(abs_resids)
-            q80_idx = min(len(sorted_abs) - 1, int(math.ceil(0.82 * (len(sorted_abs) + 1))) - 1)
-            q_radius = max(45.0, sorted_abs[max(0, q80_idx)])
-
-            if h in (7, 14, 30):
-                rmse = math.sqrt(sum(sq_errors) / max(1, len(sq_errors)))
-                naive_rmse = math.sqrt(sum(naive_sq_errors) / max(1, len(naive_sq_errors)))
-                mape = sum(pct_errors) / max(1, len(pct_errors))
-                hit_rate = (dir_hits / max(1, len(X_cal))) * 100.0
-                in_band = sum(1 for e in abs_resids if e <= q_radius) / max(1, len(abs_resids)) * 100.0
-                backtest_metrics[f"{h}d"] = {
+            if end_i <= start_i + 5:
+                prior_sig_last = 0.015 * spot_price
+                sig_1d_last = math.sqrt(
+                    (4.0 * prior_sig_last * prior_sig_last + (sq1_real[-1] if n > 0 else 0.0))
+                    / (4.0 + (cnt1_real[-1] if n > 0 else 0))
+                )
+                d_live[h] = 0.0
+                q_live_raw[h] = max(45.0, 1.2816 * max(35.0, sig_1d_last) * math.sqrt(h))
+                contribs_live[h] = [0.0] * p_dim
+                shrink_live[h] = 0.0
+                tier, note = _compute_confidence_tier(0, 0.0, 80.0, h)
+                horizon_bt[h] = {
                     "horizon_days": h,
-                    "mape_pct": round(mape, 2),
-                    "rmse_inr": round(rmse, 1),
-                    "naive_rmse_inr": round(naive_rmse, 1),
-                    "skill_vs_naive_pct": round((1.0 - rmse / max(1.0, naive_rmse)) * 100.0, 1),
-                    "directional_accuracy_pct": round(hit_rate, 1),
-                    "conformal_coverage_pct": round(in_band, 1),
+                    "mape_pct": 0.0,
+                    "rmse_inr": 0.0,
+                    "model_rmse_inr": 0.0,
+                    "naive_rmse_inr": 0.0,
+                    "skill_vs_naive_pct": 0.0,
+                    "directional_accuracy_pct": 0.0,
+                    "empirical_coverage_pct": 80.0,
+                    "conformal_coverage_pct": 80.0,
+                    "nominal_coverage_pct": 80.0,
+                    "n_eval_real": 0,
+                    "n_eval_total": 0,
+                    "confidence_tier": tier,
+                    "confidence_note": note,
                 }
+                continue
 
-            # Refit on 100% of available history up to Today for live forward prediction
-            w_full, m_full, s_full = solve_ridge_system(X_all, y_delta, l2_penalty=12.0)
-            gbdt_full = BoostedDepth2Ensemble(n_estimators=14, lr=0.14, min_leaf=16)
-            gbdt_full.fit(X_all, y_delta)
+            eval_start_s = min(
+                max(start_i + min(30, max(5, (end_i - start_i) // 3)), n - 240),
+                max(start_i + 1, end_i - 10),
+            )
 
-            x_now = build_feature_vector(rows, n - 1, target_col, h)
-            d_ridge_now, contribs_now = predict_ridge_one(x_now, w_full, m_full, s_full)
-            d_gbdt_now = gbdt_full.predict_one(x_now)
+            W = 0.0
+            Sy = 0.0
+            S = [0.0] * p_dim
+            R = [0.0] * p_dim
+            Q = [[0.0] * p_dim for _ in range(p_dim)]
 
-            # Multi-year post-Nov analog trajectory (2023, 2024, 2025 Dec-Feb behavior)
-            analog_deltas = []
-            for yr_back in (1, 2, 3):
-                idx_past = (n - 1) - 365 * yr_back
-                if 0 <= idx_past and idx_past + h < n:
-                    analog_deltas.append(float(rows[idx_past + h][target_col]) - float(rows[idx_past][target_col]))
-            d_analog_now = sum(analog_deltas) / len(analog_deltas) if analog_deltas else d_ridge_now
+            next_train_j = start_i
+            pending_by_target: Dict[int, List[Tuple[int, int, float, float, float, float, bool]]] = {}
+            # realized_oos items: (k, t_k, d_raw_k, d_shrunk_k, y_act_k, err_k, q_k, is_r_k)
+            realized_oos: List[Tuple[int, int, float, float, float, float, float, bool]] = []
+            alpha_t = 0.20  # Target 80% nominal coverage (P10..P90)
+            l2_pen = 80.0 + 2.0 * h
 
-            ensemble_delta = 0.50 * d_ridge_now + 0.30 * d_gbdt_now + 0.20 * d_analog_now
-            p50 = round(spot_price + ensemble_delta, 1)
-            p10 = round(p50 - q_radius, 1)
-            p90 = round(p50 + q_radius, 1)
+            d_live[h] = 0.0
+            q_live_raw[h] = max(45.0, 1.2816 * max(35.0, 0.015 * spot_price) * math.sqrt(h))
+            contribs_live[h] = [0.0] * p_dim
+            shrink_live[h] = 0.10
 
+            for s in range(start_i, n):
+                # Step A: Unlock strictly causal training pairs (j + h <= s)
+                while next_train_j + h <= s:
+                    j = next_train_j
+                    xj = feats[j]
+                    yj = float(rows[j + h][target_col]) - float(rows[j][target_col])
+                    wj = 3.0 if (is_real[j] and is_real[j + h]) else 1.0
+                    W += wj
+                    Sy += wj * yj
+                    for a in range(p_dim):
+                        xa = wj * xj[a]
+                        S[a] += xa
+                        R[a] += xa * yj
+                        for b in range(a, p_dim):
+                            Q[a][b] += xa * xj[b]
+                    next_train_j += 1
+
+                # Step B: Realize strictly prior OOS predictions whose target date <= s
+                matured = pending_by_target.pop(s, None)
+                if matured:
+                    for k, t_k, d_raw_k, d_shrunk_k, y_act_k, q_k, is_r_k in matured:
+                        err_k = abs(y_act_k - d_shrunk_k)
+                        realized_oos.append((k, t_k, d_raw_k, d_shrunk_k, y_act_k, err_k, q_k, is_r_k))
+                        if is_r_k:
+                            miss = 1.0 if err_k > q_k else 0.0
+                            alpha_t = max(0.03, min(0.45, alpha_t + 0.05 * (0.20 - miss)))
+
+                # Step C: Fit Ridge from sufficient stats & emit causal prediction at origin s
+                if (s >= eval_start_s and W >= 20.0) or s == n - 1:
+                    prior_sig = 0.015 * float(rows[s][target_col])
+                    sig_1d_s = math.sqrt(
+                        (4.0 * prior_sig * prior_sig + sq1_real[s]) / (4.0 + cnt1_real[s])
+                    )
+
+                    if W >= 5.0:
+                        for a in range(p_dim):
+                            for b in range(a):
+                                Q[a][b] = Q[b][a]
+                        w_vec, means, stds = _solve_weighted_ridge_from_stats(W, S, Q, R, Sy, l2_pen)
+                        d_raw, contribs_s = predict_ridge_one(feats[s], w_vec, means, stds)
+                    else:
+                        d_raw, contribs_s = 0.0, [0.0] * p_dim
+
+                    cap = 2.2 * sig_1d_s * math.sqrt(h)
+                    d_raw = max(-cap, min(cap, d_raw))
+
+                    # Causal OOS shrinkage toward Naive RW using ONLY strictly prior real OOS pairs
+                    real_oos_sub = [item for item in realized_oos if item[7]][-60:]
+                    if len(real_oos_sub) >= 5:
+                        num = sum(item[4] * item[2] for item in real_oos_sub)
+                        den = sum(item[2] * item[2] for item in real_oos_sub) + 16.0 * (sig_1d_s * math.sqrt(h)) ** 2
+                        shrink_w = max(0.05, min(0.85, num / den)) if den > 0.0 else 0.10
+                    else:
+                        shrink_w = 0.10
+                    d_shrunk = shrink_w * d_raw
+
+                    # Adaptive rolling conformal half-width q_s from strictly prior real OOS residuals
+                    sig_floor = 1.2816 * max(35.0, sig_1d_s) * math.sqrt(h)
+                    r_resids = [item[5] for item in real_oos_sub]
+                    if len(r_resids) >= 8:
+                        sr = sorted(r_resids)
+                        idx_q = min(len(sr) - 1, max(0, int(math.ceil((1.0 - alpha_t) * (len(sr) + 1))) - 1))
+                        q_s = max(45.0, sr[idx_q], 0.45 * sig_floor)
+                    else:
+                        q_s = max(45.0, sig_floor)
+
+                    if s < end_i:
+                        y_act_s = float(rows[s + h][target_col]) - float(rows[s][target_col])
+                        is_r_s = bool(is_real[s] and is_real[s + h])
+                        pending_by_target.setdefault(s + h, []).append(
+                            (s, s + h, d_raw, d_shrunk, y_act_s, q_s, is_r_s)
+                        )
+                    if s == n - 1:
+                        d_live[h] = d_shrunk
+                        q_live_raw[h] = q_s
+                        contribs_live[h] = contribs_s
+                        shrink_live[h] = shrink_w
+
+            # Aggregate honest OOS backtest metrics (prioritizing real-only pairs)
+            real_eval = [item for item in realized_oos if item[7]]
+            n_eval_real = len(real_eval)
+            n_eval_total = len(realized_oos)
+            eval_items = real_eval if n_eval_real >= 5 else realized_oos
+
+            if eval_items:
+                sq_errors = []
+                naive_sq_errors = []
+                pct_errors = []
+                dir_hits = 0
+                in_band_cnt = 0
+                for k, _tk, _draw, d_sh, y_act, err_k, q_k, _isr in eval_items:
+                    base_p = float(rows[k][target_col])
+                    actual_p = base_p + y_act
+                    sq_errors.append(err_k * err_k)
+                    naive_sq_errors.append(y_act * y_act)
+                    pct_errors.append(err_k / max(1.0, actual_p) * 100.0)
+                    if (d_sh >= 0.0 and y_act >= 0.0) or (d_sh < 0.0 and y_act < 0.0):
+                        dir_hits += 1
+                    if err_k <= q_k:
+                        in_band_cnt += 1
+
+                m_cnt = len(eval_items)
+                rmse = math.sqrt(sum(sq_errors) / m_cnt)
+                naive_rmse = math.sqrt(sum(naive_sq_errors) / m_cnt)
+                mape = sum(pct_errors) / m_cnt
+                hit_rate = (dir_hits / m_cnt) * 100.0
+                emp_cov_pct = round((in_band_cnt / m_cnt) * 100.0, 1)
+                if naive_rmse <= 1e-6:
+                    skill_pct = 0.0 if rmse <= 1e-6 else -100.0
+                else:
+                    skill_pct = round((1.0 - rmse / naive_rmse) * 100.0, 1)
+            else:
+                rmse = 0.0
+                naive_rmse = 0.0
+                mape = 0.0
+                hit_rate = 0.0
+                emp_cov_pct = 80.0
+                skill_pct = 0.0
+
+            tier, note = _compute_confidence_tier(
+                n_eval_real,
+                skill_pct,
+                emp_cov_pct,
+                h,
+                naive_rmse=(naive_rmse if eval_items else None),
+            )
+            horizon_bt[h] = {
+                "horizon_days": h,
+                "mape_pct": round(mape, 2),
+                "rmse_inr": round(rmse, 1),
+                "model_rmse_inr": round(rmse, 1),
+                "naive_rmse_inr": round(naive_rmse, 1),
+                "skill_vs_naive_pct": skill_pct,
+                "directional_accuracy_pct": round(hit_rate, 1),
+                "empirical_coverage_pct": emp_cov_pct,
+                "conformal_coverage_pct": emp_cov_pct,
+                "nominal_coverage_pct": 80.0,
+                "n_eval_real": n_eval_real,
+                "n_eval_total": n_eval_total,
+                "confidence_tier": tier,
+                "confidence_note": note,
+            }
+
+            if h == 14:
+                curve_src = real_eval if len(real_eval) >= 10 else realized_oos
+                backtest_series_14d = [
+                    {
+                        "target_date": rows[item[1]]["series_date"],
+                        "actual": round(float(rows[item[0]][target_col]) + item[4], 1),
+                        "predicted": round(float(rows[item[0]][target_col]) + item[3], 1),
+                        "naive": round(float(rows[item[0]][target_col]), 1),
+                    }
+                    for item in curve_src[-28:]
+                ]
+
+        # Monotonic horizon coherence across [1, 7, 14, 30, 60, 90]
+        q_live: Dict[int, float] = {}
+        prev_q = 45.0
+        prev_h = 1
+        for h in HORIZON_GRID:
+            scaled_prev = prev_q * ((h / prev_h) ** 0.35) if h > prev_h else prev_q
+            q_live[h] = round(max(45.0, q_live_raw[h], scaled_prev), 1)
+            prev_q = q_live[h]
+            prev_h = h
+
+        horizon_forecasts: Dict[int, Dict[str, Any]] = {}
+        for h in HORIZON_GRID:
+            p50 = round(spot_price + d_live[h], 1)
+            q_h = q_live[h]
+            p10 = round(p50 - q_h, 1)
+            p90 = round(p50 + q_h, 1)
+            delta_inr = round(p50 - spot_price, 1)
+            delta_pct = round((p50 - spot_price) / max(1.0, spot_price) * 100.0, 2)
+            bt_h = horizon_bt[h]
             horizon_forecasts[h] = {
                 "horizon_days": h,
                 "target_date": (latest_date + dt.timedelta(days=h)).isoformat(),
                 "p10_bear": p10,
                 "p50_base": p50,
                 "p90_bull": p90,
-                "delta_inr": round(p50 - spot_price, 1),
-                "delta_pct": round((p50 - spot_price) / spot_price * 100.0, 2),
+                "delta_inr": delta_inr,
+                "delta_pct": delta_pct,
+                "point_inr": p50,
+                "pct_change": delta_pct,
+                "p10_inr": p10,
+                "p90_inr": p90,
+                "band_half_width_inr": q_h,
+                "naive_rmse_inr": bt_h["naive_rmse_inr"],
+                "model_rmse_inr": bt_h["model_rmse_inr"],
+                "skill_vs_naive_pct": bt_h["skill_vs_naive_pct"],
+                "empirical_coverage_pct": bt_h["empirical_coverage_pct"],
+                "n_eval_real": bt_h["n_eval_real"],
+                "n_eval_total": bt_h["n_eval_total"],
             }
 
-            # Capture exact INR/Qtl feature attribution at key 30-day decision horizon
-            if h == 30:
-                grouped = [
-                    ("Pre-Ramadan & Seasonal Export Cycle", contribs_now[7] + contribs_now[8] + contribs_now[9] + 0.20 * d_analog_now),
-                    ("Western UP Mandi Arrival Drop-Off", contribs_now[6]),
-                    ("Haryana / Narela Lead-Lag Parity", contribs_now[3]),
-                    ("Paddy-to-Sella Milling Cointegration", contribs_now[4] + contribs_now[5] * 0.35),
-                    ("USD/INR FX & Exporter Deal Pulse", contribs_now[10] + contribs_now[11]),
-                    ("Recent Price Momentum & GBDT Non-Linearity", contribs_now[1] + contribs_now[2] + 0.30 * (d_gbdt_now - d_ridge_now)),
-                ]
-                # Rescale slightly so driver bars + baseline drift sum cleanly to exact 30d delta_inr
-                raw_sum = sum(v for _, v in grouped)
-                residual_intercept = (p50 - spot_price) - raw_sum
-                grouped[0] = (grouped[0][0], grouped[0][1] + residual_intercept)
-                primary_drivers_30d = [
-                    {"driver": name, "impact_inr": round(val, 1)}
-                    for name, val in sorted(grouped, key=lambda x: -abs(x[1]))
-                ]
+        # Reconciled 30D causal feature attribution
+        p50_30 = horizon_forecasts[30]["p50_base"]
+        c30 = [c * shrink_live.get(30, 0.1) for c in contribs_live.get(30, [0.0] * p_dim)]
+        grouped = [
+            ("Pre-Ramadan & Seasonal Export Cycle", c30[7] + c30[8] + c30[9]),
+            ("Western UP Mandi Arrival Drop-Off", c30[6]),
+            ("Haryana / Narela Lead-Lag Parity", c30[3]),
+            ("Paddy-to-Sella Milling Cointegration", c30[4] + c30[5] * 0.35),
+            ("USD/INR FX & Exporter Deal Pulse", c30[10] + c30[11]),
+            ("Recent Price Momentum & Mean Reversion", c30[1] + c30[2]),
+        ]
+        raw_sum = sum(v for _, v in grouped)
+        residual_intercept = (p50_30 - spot_price) - raw_sum
+        grouped[0] = (grouped[0][0], grouped[0][1] + residual_intercept)
+        primary_drivers_30d = [
+            {"driver": name, "impact_inr": round(val, 1)}
+            for name, val in sorted(grouped, key=lambda x: -abs(x[1]))
+        ]
+        rounded_diff = round((p50_30 - spot_price) - sum(d["impact_inr"] for d in primary_drivers_30d), 1)
+        if abs(rounded_diff) > 0.0 and primary_drivers_30d:
+            primary_drivers_30d[0]["impact_inr"] = round(primary_drivers_30d[0]["impact_inr"] + rounded_diff, 1)
+
+        # Unified V1 + V2 backtest payload (anchored on 14D primary horizon + per-horizon sub-dicts)
+        primary_bt = horizon_bt[14]
+        backtest_out: Dict[str, Any] = {
+            "horizon_days_primary": 14,
+            "model_rmse_inr": primary_bt["model_rmse_inr"],
+            "rmse_inr": primary_bt["rmse_inr"],
+            "naive_rmse_inr": primary_bt["naive_rmse_inr"],
+            "skill_vs_naive_pct": primary_bt["skill_vs_naive_pct"],
+            "directional_accuracy_pct": primary_bt["directional_accuracy_pct"],
+            "empirical_coverage_pct": primary_bt["empirical_coverage_pct"],
+            "conformal_coverage_pct": primary_bt["conformal_coverage_pct"],
+            "nominal_coverage_pct": 80.0,
+            "n_eval_real": primary_bt["n_eval_real"],
+            "n_eval_total": primary_bt["n_eval_total"],
+            "confidence_tier": primary_bt["confidence_tier"],
+            "confidence_note": primary_bt["confidence_note"],
+            "mape_pct": primary_bt["mape_pct"],
+        }
+        for hk in (7, 14, 30, 60, 90):
+            backtest_out[f"{hk}d"] = horizon_bt[hk]
 
         # Interpolate smooth daily 1..90 day trajectory from HORIZON_GRID knots
         daily_curve: List[Dict[str, Any]] = []
@@ -570,13 +983,15 @@ def train_and_forecast_variety(rows: List[Dict[str, Any]], variety: str) -> Dict
             "spot_price": spot_price,
             "spot_date": latest_row["series_date"],
             "change_7d_inr": round(spot_price - prev_7d, 1),
-            "change_7d_pct": round((spot_price - prev_7d) / prev_7d * 100.0, 2),
+            "change_7d_pct": round((spot_price - prev_7d) / max(1.0, prev_7d) * 100.0, 2),
             "change_30d_inr": round(spot_price - prev_30d, 1),
-            "change_30d_pct": round((spot_price - prev_30d) / prev_30d * 100.0, 2),
+            "change_30d_pct": round((spot_price - prev_30d) / max(1.0, prev_30d) * 100.0, 2),
             "horizons": {f"{h}d": horizon_forecasts[h] for h in (7, 14, 30, 60, 90)},
+            "horizon_ladder": [horizon_forecasts[h] for h in HORIZON_GRID],
             "daily_forecast_curve": daily_curve,
             "drivers_30d": primary_drivers_30d,
-            "backtest": backtest_metrics,
+            "drivers": primary_drivers_30d,
+            "backtest": backtest_out,
             "backtest_curve_14d": backtest_series_14d[-28:],
             "recommendation": {
                 "verdict": action,
@@ -597,6 +1012,7 @@ def compute_crush_margin(
     """
     Calculates full Western UP Rice Mill Mass-Balance & Net Crush Margin (INR per Quintal of Paddy
     AND INR per Quintal of Head Rice) for both Creamy/White Sella and Golden Sella lines.
+    Supports optional Sortex `rejection_pct` and custom `broken_rate` without altering V1 defaults.
     """
     cfg = DEFAULT_MILL_ECONOMICS[variety]
     ov = overrides or {}
@@ -615,6 +1031,10 @@ def compute_crush_margin(
     # By-product rates (INR / kg)
     bran_rate_kg = float(ov.get("bran_rate_kg", 22.5))
     husk_rate_kg = float(ov.get("husk_rate_kg", 5.2))
+
+    # Optional Sortex rejection (%) and custom broken realization (INR/kg or INR/qtl)
+    rejection_pct = max(0.0, min(25.0, float(ov.get("rejection_pct", 0.0))))
+    broken_rate_ov = ov.get("broken_rate")
 
     landed_paddy_qtl = (
         paddy_price * (1.0 + (mandi_tax_pct + arthiya_pct) / 100.0)
@@ -635,37 +1055,53 @@ def compute_crush_margin(
         bran_kg = m["bran_pct"]
         husk_kg = m["husk_pct"]
 
-        # Commercial broken realization relative to Head Rice price
-        head_rev = head_kg * (head_price / 100.0)
-        tibar_rev = tibar_kg * (head_price * 0.68 / 100.0)
-        dubar_rev = dubar_kg * (head_price * 0.51 / 100.0)
-        mogra_rev = mogra_kg * (head_price * 0.36 / 100.0)
+        effective_head_kg = round(head_kg * (1.0 - rejection_pct / 100.0), 2)
+        rejected_kg = max(0.0, head_kg - effective_head_kg)
+
+        head_rev = effective_head_kg * (head_price / 100.0)
+        rejection_rev = rejected_kg * (head_price * 0.28 / 100.0)
+
+        if broken_rate_ov is None:
+            tibar_rev = tibar_kg * (head_price * 0.68 / 100.0)
+            dubar_rev = dubar_kg * (head_price * 0.51 / 100.0)
+            mogra_rev = mogra_kg * (head_price * 0.36 / 100.0)
+            brokens_total_rev = tibar_rev + dubar_rev + mogra_rev + rejection_rev
+        else:
+            br = max(0.0, float(broken_rate_ov))
+            # Heuristic unit conversion: <=150 is treated as INR/kg (converted to INR/qtl); >150 as INR/qtl.
+            br_qtl = br * 100.0 if br <= 150.0 else br
+            brokens_total_rev = (tibar_kg + dubar_kg + mogra_kg) * (br_qtl / 100.0) + rejection_rev
+
         bran_rev = bran_kg * bran_rate_kg
         husk_rev = husk_kg * husk_rate_kg
 
-        gross_rev_per_qtl_paddy = head_rev + tibar_rev + dubar_rev + mogra_rev + bran_rev + husk_rev
+        gross_rev_per_qtl_paddy = head_rev + brokens_total_rev + bran_rev + husk_rev
         proc_cost = float(ov.get(f"{mode_key}_proc_cost", m["processing_cost_qtl"]))
         total_cost_per_qtl_paddy = landed_paddy_qtl + proc_cost + bag_packaging_qtl + carry_cost_qtl
 
         net_margin_paddy = gross_rev_per_qtl_paddy - total_cost_per_qtl_paddy
-        net_margin_pct = (net_margin_paddy / total_cost_per_qtl_paddy) * 100.0
+        net_margin_pct = (
+            (net_margin_paddy / total_cost_per_qtl_paddy) * 100.0
+            if total_cost_per_qtl_paddy > 1e-6
+            else 0.0
+        )
         breakeven_head_rice = (
-            (total_cost_per_qtl_paddy - (tibar_rev + dubar_rev + mogra_rev + bran_rev + husk_rev))
-            / max(0.01, head_kg)
+            (total_cost_per_qtl_paddy - (brokens_total_rev + bran_rev + husk_rev))
+            / max(0.01, effective_head_kg)
             * 100.0
         )
 
         results[mode_key] = {
             "mode": "White / Creamy Sella" if mode_key == "sella" else "Golden Sella",
             "head_rice_price_qtl": round(head_price, 1),
-            "head_rice_yield_kg": head_kg,
-            "total_rice_otr_kg": round(head_kg + tibar_kg + dubar_kg + mogra_kg, 2),
+            "head_rice_yield_kg": effective_head_kg,
+            "total_rice_otr_kg": round(effective_head_kg + tibar_kg + dubar_kg + mogra_kg, 2),
             "landed_paddy_cost_qtl": round(landed_paddy_qtl, 1),
             "processing_plus_pack_qtl": round(proc_cost + bag_packaging_qtl, 1),
             "working_capital_carry_qtl": round(carry_cost_qtl, 1),
             "total_cost_per_qtl_paddy": round(total_cost_per_qtl_paddy, 1),
             "head_rice_rev": round(head_rev, 1),
-            "brokens_rev": round(tibar_rev + dubar_rev + mogra_rev, 1),
+            "brokens_rev": round(brokens_total_rev, 1),
             "byproduct_bran_husk_rev": round(bran_rev + husk_rev, 1),
             "gross_realization_qtl_paddy": round(gross_rev_per_qtl_paddy, 1),
             "net_margin_per_qtl_paddy": round(net_margin_paddy, 1),
@@ -687,14 +1123,121 @@ def compute_crush_margin(
     }
 
 
+def compute_reverse_export_parity(
+    variety: str,
+    paddy_price: float,
+    sella_price: float,
+    golden_price: float,
+    usd_inr: float,
+    target_fob_usd_mt: Optional[float] = None,
+    port_freight_inr: float = 520.0,
+    overrides: Optional[Dict[str, float]] = None,
+) -> Dict[str, Any]:
+    """
+    Computes forward Mundra FOB implied parity ($/MT) AND exact reverse export parity:
+    given target Mundra FOB ($/MT) and port logistics (INR/qtl), inverts the mill crush
+    mass-balance to find the maximum safe combine paddy bid (INR/qtl) at breakeven.
+    """
+    cfg = DEFAULT_MILL_ECONOMICS[variety]
+    ov = overrides or {}
+    usd = max(1.0, float(usd_inr))
+    freight_port = max(0.0, float(port_freight_inr))
+
+    fob_sella_mt = round(((sella_price + freight_port) * 10.0) / usd, 1)
+    fob_golden_mt = round(((golden_price + freight_port) * 10.0) / usd, 1)
+    effective_target_fob = fob_golden_mt if target_fob_usd_mt is None else float(target_fob_usd_mt)
+    implied_ex_mill_inr_qtl = max(0.0, (effective_target_fob * usd) / 10.0 - freight_port)
+
+    moist_in = float(ov.get("moisture_pct", cfg["moisture_arrival_pct"]))
+    moist_std = float(cfg["moisture_std_pct"])
+    driage_loss_pct = max(0.0, (moist_in - moist_std) * 1.15)
+    mandi_tax_pct = float(ov.get("mandi_tax_pct", 2.0))
+    arthiya_pct = float(ov.get("arthiya_pct", 1.5))
+    inward_freight_qtl = float(ov.get("freight_qtl", 42.0))
+    bag_packaging_qtl = float(ov.get("packaging_qtl", 48.0))
+    cc_interest_pa = float(ov.get("cc_interest_pa", 10.5))
+    hold_months = float(ov.get("hold_months", 1.0))
+    bran_rate_kg = float(ov.get("bran_rate_kg", 22.5))
+    husk_rate_kg = float(ov.get("husk_rate_kg", 5.2))
+    rejection_pct = max(0.0, min(25.0, float(ov.get("rejection_pct", 0.0))))
+    broken_rate_ov = ov.get("broken_rate")
+
+    tax_mult = 1.0 + (mandi_tax_pct + arthiya_pct) / 100.0
+    carry_mult = (cc_interest_pa / 100.0) * (hold_months / 12.0)
+    yield_scale = max(0.88, 1.0 - driage_loss_pct / 100.0)
+
+    safe_bids: Dict[str, float] = {}
+    for mode_key in ("sella", "golden_sella"):
+        m = cfg[mode_key]
+        head_kg = round(float(ov.get(f"{mode_key}_head_pct", m["head_rice_pct"])) * yield_scale, 2)
+        tibar_kg = round(m["tibar_pct"] * yield_scale, 2)
+        dubar_kg = round(m["dubar_pct"] * yield_scale, 2)
+        mogra_kg = round(m["mogra_pct"] * yield_scale, 2)
+        effective_head_kg = round(head_kg * (1.0 - rejection_pct / 100.0), 2)
+        rejected_kg = max(0.0, head_kg - effective_head_kg)
+
+        head_rev = effective_head_kg * (implied_ex_mill_inr_qtl / 100.0)
+        rejection_rev = rejected_kg * (implied_ex_mill_inr_qtl * 0.28 / 100.0)
+        if broken_rate_ov is None:
+            brokens_rev = (
+                tibar_kg * (implied_ex_mill_inr_qtl * 0.68 / 100.0)
+                + dubar_kg * (implied_ex_mill_inr_qtl * 0.51 / 100.0)
+                + mogra_kg * (implied_ex_mill_inr_qtl * 0.36 / 100.0)
+                + rejection_rev
+            )
+        else:
+            br = max(0.0, float(broken_rate_ov))
+            # Heuristic unit conversion: <=150 is treated as INR/kg (converted to INR/qtl); >150 as INR/qtl.
+            br_qtl = br * 100.0 if br <= 150.0 else br
+            brokens_rev = (tibar_kg + dubar_kg + mogra_kg) * (br_qtl / 100.0) + rejection_rev
+
+        byprod_rev = m["bran_pct"] * bran_rate_kg + m["husk_pct"] * husk_rate_kg
+        gross_rev = head_rev + brokens_rev + byprod_rev
+        proc_cost = float(ov.get(f"{mode_key}_proc_cost", m["processing_cost_qtl"]))
+        fixed_non_paddy_cost = (
+            inward_freight_qtl * (1.0 + carry_mult)
+            + 12.0 * hold_months
+            + proc_cost
+            + bag_packaging_qtl
+        )
+        safe_bids[mode_key] = max(
+            0.0,
+            (gross_rev - fixed_non_paddy_cost) / max(1e-6, tax_mult * (1.0 + carry_mult)),
+        )
+
+    safe_bid_sella = round(safe_bids["sella"], 1)
+    safe_bid_golden = round(safe_bids["golden_sella"], 1)
+    max_safe_paddy_bid_inr = round(max(safe_bid_sella, safe_bid_golden), 1)
+    headroom_inr = round(max_safe_paddy_bid_inr - float(paddy_price), 1)
+
+    return {
+        "usd_inr": round(usd, 2),
+        "sella_fob_usd_mt": fob_sella_mt,
+        "golden_fob_usd_mt": fob_golden_mt,
+        "implied_fob_mundra_sella_usd_mt": round(fob_sella_mt, 0),
+        "implied_fob_mundra_golden_usd_mt": round(fob_golden_mt, 0),
+        "up_to_mundra_logistics_inr_qtl": round(freight_port, 1),
+        "port_freight_inr": round(freight_port, 1),
+        "target_fob_usd_mt": round(effective_target_fob, 1),
+        "implied_ex_mill_inr_qtl": round(implied_ex_mill_inr_qtl, 1),
+        "sella_max_safe_paddy_bid_inr": safe_bid_sella,
+        "golden_max_safe_paddy_bid_inr": safe_bid_golden,
+        "max_safe_paddy_bid_inr": max_safe_paddy_bid_inr,
+        "headroom_inr": headroom_inr,
+    }
+
+
 def compute_mandi_arbitrage_table(
     conn: sqlite3.Connection,
     variety: str = "1718",
     mill_cluster: str = "aligarh",
+    moisture_pct: float = 14.0,
+    bardana_per_qtl: float = 0.0,
 ) -> List[Dict[str, Any]]:
     """
     Computes live Mill-Gate Landed Combine Paddy Cost across all active Western UP Mandis
-    plus Bellwether Benchmarks (Narela, Najafgarh, Karnal, Taraori, Bundi, Amritsar).
+    plus Bellwether Benchmarks (Narela, Najafgarh, Karnal, Taraori, Bundi, Amritsar),
+    incorporating dry-basis moisture katoti (>14% FAQ driage penalty) and bardana bag charges.
     """
     if mill_cluster not in ("aligarh", "bulandshahr", "mathura", "bareilly"):
         mill_cluster = "aligarh"
@@ -705,10 +1248,20 @@ def compute_mandi_arbitrage_table(
         (variety,),
     ).fetchall()
     idx_map = {r["series_date"]: float(r["paddy_combine_up"]) for r in idx_rows}
-    latest_idx_date = idx_rows[-1]["series_date"] if idx_rows else "2026-11-27"
+    latest_idx_date = idx_rows[-1]["series_date"] if idx_rows else dt.date.today().isoformat()
     latest_idx_val = idx_map.get(latest_idx_date, 4500.0)
 
-    # Pull most recent quote per mandi within active recent window (since 2026-11-01)
+    # Pull most recent quote per mandi within rolling 30-day active window relative to latest bounded quote
+    max_quote_cap = max(latest_idx_date, max_allowed_market_date().isoformat())
+    max_pq = conn.execute(
+        "SELECT MAX(quote_date) AS md FROM paddy_quotes WHERE variety = ? AND quote_date <= ?",
+        (variety, max_quote_cap),
+    ).fetchone()
+    window_start = (
+        (dt.date.fromisoformat(max_pq["md"]) - dt.timedelta(days=30)).isoformat()
+        if max_pq and max_pq["md"]
+        else (dt.date.today() - dt.timedelta(days=30)).isoformat()
+    )
     rows = conn.execute(
         """
         SELECT pq.*
@@ -716,17 +1269,20 @@ def compute_mandi_arbitrage_table(
         INNER JOIN (
             SELECT mandi_code, MAX(quote_date) AS max_d
             FROM paddy_quotes
-            WHERE variety = ? AND quote_date >= '2026-11-01'
+            WHERE variety = ? AND quote_date >= ? AND quote_date <= ?
             GROUP BY mandi_code
         ) latest
         ON pq.mandi_code = latest.mandi_code AND pq.quote_date = latest.max_d
         WHERE pq.variety = ?
         ORDER BY pq.is_western_up DESC, pq.quote_date DESC
         """,
-        (variety, variety),
+        (variety, window_start, max_quote_cap, variety),
     ).fetchall()
 
     hath_discount = 310.0 if variety == "1718" else (325.0 if variety == "1121" else 335.0)
+    excess_moisture = max(0.0, float(moisture_pct) - 14.0)
+    driage_loss_pct = excess_moisture * 1.15
+    bardana_inr = round(max(0.0, float(bardana_per_qtl)), 1)
     by_mandi: Dict[str, Dict[str, Any]] = {}
 
     for r in rows:
@@ -738,6 +1294,7 @@ def compute_mandi_arbitrage_table(
             continue
 
         is_comb = r["harvest_type"] == "COMBINED"
+        raw_quote = round(float(r["modal_price"]), 1)
         raw_comb = float(r["modal_price"]) if is_comb else round(float(r["modal_price"]) - hath_discount, 1)
         # Mark-to-market basis adjustment if quote is >1 day prior to latest session
         q_date = r["quote_date"]
@@ -750,26 +1307,43 @@ def compute_mandi_arbitrage_table(
         # State Mandi Fee + Arthiya Dami (%)
         state = r["state"]
         tax_comm_pct = 3.5 if state == "UP" else (4.0 if state in ("HR", "PB") else 3.2)
-        landed_qtl = round(combine_modal * (1.0 + tax_comm_pct / 100.0) + freight_qtl, 1)
+        tax_inr = round(combine_modal * (tax_comm_pct / 100.0), 1)
+        moisture_katoti_inr = round(combine_modal * (driage_loss_pct / 100.0), 1)
+        landed_qtl = round(
+            combine_modal * (1.0 + tax_comm_pct / 100.0) + freight_qtl + moisture_katoti_inr + bardana_inr,
+            1,
+        )
 
         by_mandi[code] = {
             "mandi_code": code,
             "mandi_name": meta["name"],
+            "mandi": meta["name"],
             "district": meta["district"],
             "state": state,
             "is_western_up": bool(meta["is_western_up"]),
             "quote_date": r["quote_date"],
+            "as_of_date": r["quote_date"],
             "raw_harvest_type": r["harvest_type"],
             "price_basis": "Direct Combine Boli" if is_comb else "Hath -> Combine Spread Parity",
+            "raw_quote_inr": raw_quote,
             "combine_modal_qtl": combine_modal,
+            "modal_inr": combine_modal,
             "min_price": round(float(r["min_price"]) - (0.0 if is_comb else hath_discount), 0),
             "max_price": round(float(r["max_price"]) - (0.0 if is_comb else hath_discount), 0),
             "arrival_bags": r["arrival_bags"] or 8500,
             "distance_km": dist_km,
+            "dist_km": dist_km,
             "freight_hamali_qtl": freight_qtl,
+            "freight_inr": freight_qtl,
             "mandi_tax_comm_pct": tax_comm_pct,
+            "tax_inr": tax_inr,
+            "moisture_katoti_inr": moisture_katoti_inr,
+            "bardana_inr": bardana_inr,
             "landed_mill_gate_qtl": landed_qtl,
+            "landed_inr": landed_qtl,
             "quality_note": r["quality_note"],
+            "source": r["source"],
+            "status": "live" if r["quote_date"] >= latest_idx_date else "recent",
         }
 
     items = list(by_mandi.values())
@@ -779,6 +1353,7 @@ def compute_mandi_arbitrage_table(
     for x in items:
         diff = round(x["landed_mill_gate_qtl"] - avg_up_landed, 1)
         x["vs_up_avg_inr"] = diff
+        x["landed_vs_local_diff"] = diff
         if diff <= -60:
             x["arb_signal"] = "STRONG BUY POCKET"
         elif diff <= 15:
@@ -788,6 +1363,92 @@ def compute_mandi_arbitrage_table(
 
     items.sort(key=lambda d: (0 if d["is_western_up"] else 1, d["landed_mill_gate_qtl"]))
     return items
+
+
+def compute_morning_brief(
+    varieties_payload: Dict[str, Any],
+    enriched_lots: List[Dict[str, Any]],
+    selected_variety: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Produces a crisp 3-line Executive Morning Brief summarizing:
+      1) Best procurement mandi pocket & Mundra FOB max safe paddy bid
+      2) Optimal boiler line & 30D crush margin
+      3) Working capital Hold-vs-Mill CC carry action & honest model confidence tier
+    """
+    pool_vars = [selected_variety] if selected_variety in varieties_payload else ["1718", "1121", "1509"]
+    best_var = pool_vars[0] if pool_vars[0] in varieties_payload else "1718"
+    best_row: Optional[Dict[str, Any]] = None
+    best_score: Optional[Tuple[float, float]] = None
+
+    for var in pool_vars:
+        vd = varieties_payload.get(var)
+        if not vd:
+            continue
+        arb = vd.get("mandi_arbitrage") or []
+        candidates = [r for r in arb if r.get("is_western_up")] or arb
+        for r in candidates:
+            score = (float(r.get("vs_up_avg_inr", 0.0)), float(r.get("landed_mill_gate_qtl", 99999.0)))
+            if best_score is None or score < best_score:
+                best_score = score
+                best_var = var
+                best_row = r
+
+    vd_best = varieties_payload[best_var]
+    best_buy_mandi = str(best_row["mandi_name"]) if best_row else "Khair Mandi"
+    best_buy_landed_inr = round(
+        float(best_row["landed_mill_gate_qtl"])
+        if best_row
+        else float(vd_best["forecasts"]["paddy_combine_up"]["spot_price"]),
+        1,
+    )
+    diff_val = float(best_row.get("vs_up_avg_inr", 0.0)) if best_row else 0.0
+
+    cr = vd_best["crush"]["forward_30d_buy_today"]
+    boiler_winner = str(cr["optimal_boiler_line"])
+    boiler_edge_inr = round(float(cr["boiler_advantage_inr_qtl"]), 1)
+    best_margin = max(
+        float(cr["sella"]["net_margin_per_qtl_paddy"]),
+        float(cr["golden_sella"]["net_margin_per_qtl_paddy"]),
+    )
+
+    if enriched_lots:
+        top_lot = max(enriched_lots, key=lambda lt: float(lt.get("quantity_qtl", 0.0)))
+        hold_vs_mill_action = str(top_lot["signal"])
+        hold_vs_mill_edge_inr = round(float(top_lot["net_60d_hold_edge_qtl"]), 1)
+    else:
+        f_obj = vd_best["forecasts"]["paddy_combine_up"]
+        spot_now = float(f_obj["spot_price"])
+        pred_60d = float(f_obj["horizons"]["60d"]["p50_base"])
+        future_60d_carry_qtl = round(spot_now * 0.105 * (60.0 / 365.0) + 0.40 * 60.0, 1)
+        hold_vs_mill_edge_inr = round((pred_60d - spot_now) - future_60d_carry_qtl, 1)
+        hold_vs_mill_action = "HOLD FOR 60D RALLY" if hold_vs_mill_edge_inr >= 35.0 else "MILL INTO GOLDEN SELLA"
+
+    nb = vd_best.get("export_netback", {})
+    max_safe_bid = float(nb.get("max_safe_paddy_bid_inr", best_buy_landed_inr))
+    bt = vd_best["forecasts"]["paddy_combine_up"].get("backtest", {})
+    bt_14 = bt.get("14d", bt) if isinstance(bt, dict) else {}
+    conf_tier = str(bt_14.get("confidence_tier", "Low"))
+
+    diff_str = f"{'-' if diff_val < 0 else '+'}₹{abs(diff_val):,.0f}"
+    hold_edge_str = f"{'-' if hold_vs_mill_edge_inr < 0 else '+'}₹{abs(hold_vs_mill_edge_inr):,.0f}"
+
+    summary_lines = [
+        f"Procurement: Buy {best_var} Combine at {best_buy_mandi} (₹{best_buy_landed_inr:,.0f}/qtl landed, {diff_str} vs UP avg); Mundra FOB max safe bid ₹{max_safe_bid:,.0f}/qtl.",
+        f"Milling: Run {boiler_winner} on {best_var} (+₹{boiler_edge_inr:,.0f}/qtl over alternate boiler; 30D crush margin ₹{best_margin:,.0f}/qtl paddy).",
+        f"Working Capital: {hold_vs_mill_action} ({hold_edge_str}/qtl 60D net CC carry edge; {best_var} model confidence: {conf_tier}).",
+    ]
+
+    return {
+        "best_buy_mandi": best_buy_mandi,
+        "best_buy_variety": best_var,
+        "best_buy_landed_inr": best_buy_landed_inr,
+        "boiler_winner": boiler_winner,
+        "boiler_edge_inr": boiler_edge_inr,
+        "hold_vs_mill_action": hold_vs_mill_action,
+        "hold_vs_mill_edge_inr": hold_vs_mill_edge_inr,
+        "summary_lines": summary_lines,
+    }
 
 
 def build_full_intelligence_snapshot(mill_cluster: str = "aligarh", db_path: str = DB_PATH) -> Dict[str, Any]:
@@ -822,14 +1483,28 @@ def build_full_intelligence_snapshot(mill_cluster: str = "aligarh", db_path: str
         crush_forward_30d = compute_crush_margin(var, p_spot, s_30, g_30, {"hold_months": 1.0})
         crush_forward_60d = compute_crush_margin(var, p_spot, s_60, g_60, {"hold_months": 2.0})
 
-        # Export FOB Mundra Netback Parity Check
         usd_inr = float(rows[-1]["usd_inr"])
-        # Inland container haulage from Western UP (ICD Dadri/Aligarh -> Mundra Port) + CHA + export bags ~ INR 520/qtl
-        fob_golden_mt = round(((g_spot + 520.0) * 10.0) / usd_inr, 0)
-        fob_sella_mt = round(((s_spot + 520.0) * 10.0) / usd_inr, 0)
+        export_netback = compute_reverse_export_parity(
+            var,
+            p_spot,
+            s_spot,
+            g_spot,
+            usd_inr=usd_inr,
+            target_fob_usd_mt=None,
+            port_freight_inr=520.0,
+        )
+        arb_rows = compute_mandi_arbitrage_table(conn, var, mill_cluster)
 
         varieties_payload[var] = {
             "variety": var,
+            "spot": {
+                "paddy_combine_up": p_spot,
+                "paddy_combine_bellwether": float(rows[-1]["paddy_combine_bellwether"]),
+                "rice_sella_up": s_spot,
+                "rice_golden_sella_up": g_spot,
+                "as_of_date": rows[-1]["series_date"],
+                "data_source": rows[-1]["data_source"],
+            },
             "history": [
                 {
                     "date": r["series_date"],
@@ -850,14 +1525,15 @@ def build_full_intelligence_snapshot(mill_cluster: str = "aligarh", db_path: str
                 "forward_30d_buy_today": crush_forward_30d,
                 "forward_60d_buy_today": crush_forward_60d,
                 "default_params": DEFAULT_MILL_ECONOMICS[var],
+                "sella_margin_inr": crush_spot["sella"]["net_margin_per_qtl_paddy"],
+                "golden_margin_inr": crush_spot["golden_sella"]["net_margin_per_qtl_paddy"],
+                "recommended_product": crush_spot["optimal_boiler_line"],
+                "margin_edge_inr": crush_spot["boiler_advantage_inr_qtl"],
+                "export_netback": dict(export_netback),
             },
-            "export_netback": {
-                "usd_inr": usd_inr,
-                "implied_fob_mundra_sella_usd_mt": fob_sella_mt,
-                "implied_fob_mundra_golden_usd_mt": fob_golden_mt,
-                "up_to_mundra_logistics_inr_qtl": 520.0,
-            },
-            "mandi_arbitrage": compute_mandi_arbitrage_table(conn, var, mill_cluster),
+            "export_netback": export_netback,
+            "mandi_arbitrage": arb_rows,
+            "arbitrage": arb_rows,
         }
 
     # Recent confirmed Exporter Deals ("KE VYAPAR HUYE")
@@ -888,7 +1564,7 @@ def build_full_intelligence_snapshot(mill_cluster: str = "aligarh", db_path: str
     ]
     # Enrich each godown lot with live valuation, accrued CC interest, and 60D Hold-vs-Sell signal
     max_date_row = conn.execute("SELECT MAX(series_date) AS md FROM daily_master_series").fetchone()
-    latest_market_date = max_date_row["md"] if max_date_row and max_date_row["md"] else "2026-11-27"
+    latest_market_date = max_date_row["md"] if max_date_row and max_date_row["md"] else dt.date.today().isoformat()
     today_d = dt.date.fromisoformat(latest_market_date)
     enriched_lots = []
     for lt in lots:
@@ -945,11 +1621,15 @@ def build_full_intelligence_snapshot(mill_cluster: str = "aligarh", db_path: str
     }
     conn.close()
 
+    morning_brief = compute_morning_brief(varieties_payload, enriched_lots)
+
     return {
         "generated_at": dt.datetime.now().isoformat(timespec="seconds"),
         "as_of_market_date": latest_market_date,
+        "latest_market_date": latest_market_date,
         "mill_cluster": mill_cluster,
         "dataset_summary": totals,
+        "morning_brief": morning_brief,
         "varieties": varieties_payload,
         "recent_deals": recent_deals,
         "market_events": events,
