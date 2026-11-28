@@ -64,6 +64,7 @@ Scroll down inside **`Pulse & Mandi`** to see the **Western UP Mandi Landed-Cost
 A mandi with a lower raw auction price can actually end up **more expensive** once you pay truck freight from 200 km away. This table does the full landed math for you:
 
 - **`Combine Modal`:** Today's raw mandi price for Combine-harvested paddy (`₹/quintal`, where 1 quintal = 100 kg). *(If a mandi only reported hand-harvested `Hath` paddy that day, the app adjusts it by the normal Hath-to-Combine price gap and clearly labels it `Hath -> Combine Spread Parity`.)*
+- **Full Upper + Lower Doab Coverage:** Tracks core Upper Doab hubs (*Aligarh, Khair, Bulandshahr, Jahangirabad, Hathras, Mathura, Etah*) alongside often-cheaper Lower Doab & Bundelkhand procurement pockets (*Bharthana, Etawah, Auraiya / Bidhuna, Chhibramau, Kasganj, Mainpuri, Moth, Chirgaon, Jalaun*) using both WhatsApp broker dispatches and live UP APMC auction feeds.
 - **`Dist & Freight`:** Road distance to your selected mill gate and estimated truck + loading (*hamali*) cost per quintal.
 - **`Dry-Basis Katoti` & `Bardana` Controls (Above the Table):**  
   - Turn on **`Dry-Basis Katoti`** and enter arriving **`Moisture %`** (above the standard 14% dry benchmark) plus **`Bardana ₹/Qtl`** (gunny bag cost) to see your true dry-grain cost.
@@ -103,7 +104,7 @@ Click the third tab (**`Godown & Carry`**) to manage the paddy and rice stacks s
   - **`60D Forecast Edge` & `Action Signal`:** Compares our predicted 60-day price change against the *next* 60 days of bank interest:
     - If future price gains beat bank interest, you'll see **`HOLD FOR 60D RALLY`**.
     - If bank interest will cost more than the price is expected to rise, you'll see **`MILL INTO GOLDEN SELLA`** (for paddy) or **`LIQUIDATE & ROTATE CC`** (for finished rice).
-- Click **`+ Add Godown Stack`** anytime to log a new lot (or `✕` to remove a sold lot).
+- Click **`+ Add Godown Stack`** anytime to log a new lot (or `✕` to remove a sold lot). Your godown stacks are saved permanently in Cloud Storage across sessions and app updates.
 
 ---
 
@@ -120,19 +121,22 @@ Click the fourth tab (**`Deals & Model Audit`**) for market proof and model tran
 
 ---
 
-## Step 7: Keeping Data Fresh (Auto-Sync & Pasting WhatsApp Mandi Messages)
+## Step 7: Keeping Data Fresh (Auto-Sync, WhatsApp Screenshots & Messages)
 
-The app stays updated in **two ways**:
+The app stays updated automatically and lets you feed intra-day WhatsApp rates in seconds:
 
-1. **Automatic Web & Weather Refresh:**  
-   Whenever you open the page (every 20 minutes automatically) — or whenever you click **`↻ Sync Web & Weather`** in the top bar — the app pulls fresh USD/INR exchange rates, Western UP 7-day weather forecasts, and public mandi/rice updates, saves any new quotes, and refreshes the forecasts.
-2. **Instant WhatsApp Mandi SMS Drop (`+ Ingest WhatsApp Mandi SMS`):**  
-   In the Indian Basmati trade, intra-day mandi boli and Naya Bazar deals hit WhatsApp groups hours before public websites update. Click the gold **`+ Ingest WhatsApp Mandi SMS`** button at the top right:
+1. **Automatic Web, APMC Mandi & Weather Refresh:**  
+   Whenever you open the page (every 20 minutes automatically) — or click **`↻ Sync Web & Weather`** in the top bar — the app pulls fresh USD/INR exchange rates, Western UP 7-day weather forecasts, and live UP APMC Basmati auction updates (including *Bharthana*, *Etawah*, *Auraiya*, *Mainpuri*, and *Bulandshahr* sub-mandis), then refreshes your landed-cost and forecast tables.
+2. **Instant WhatsApp Ingestion (`+ Ingest WhatsApp Mandi SMS`):**  
+   Intra-day mandi *boli* and exporter deals hit WhatsApp hours before public websites update. Click the gold **`+ Ingest WhatsApp Mandi SMS`** button at the top right and use whichever method is easiest on your phone or laptop:
 
-![Live WhatsApp Mandi SMS Parser Modal](docs/screenshots/06-whatsapp-ingest-modal.png)
+![Live WhatsApp Screenshot & SMS Ingest Modal](docs/screenshots/06-whatsapp-ingest-modal.png)
 
-   - Simply **copy and paste** one or more messages from your WhatsApp mandi/broker group (or click **`Upload WhatsApp .txt`** to drop an exported chat file), then click **`Parse & Retrain Forecasts`**.
-   - The app automatically reads Hindi and English mandi names, varieties (`1718`, `1121`, `1509`), Combine vs. Hath rates, bag arrivals, and Sella/Golden Sella deals — updating every table and retraining all 9 forecast curves in a couple of seconds. *(New users can click **`Load Sample Western UP Live SMS`** first to try it safely!)*
+   - **Option A — Upload or Paste Screenshots (`📸 Drop / Tap` or `⌘V` / `Ctrl+V`):** Select up to **10 WhatsApp screenshots** straight from your phone gallery (or paste an image from your clipboard). The app automatically upscales and reads (`OCR`) every mandi, variety (`1718`, `1121`, `1509`), Combine/Hath rate, and bag arrival count.
+   - **Option B — Copy-Paste Raw Forwarded Messages (No Formatting Needed):** Select 5–15 messages in WhatsApp, copy, and paste directly into the box — no `*asterisks*`, dates, or cleanup required (you can also upload a `.txt` chat export, or click **`Load Sample Western UP Live SMS`** to test it).
+   - **Option C — Phone "Share to App" or Zero-Click Webhook:** Install the site to your mobile home screen to share WhatsApp text straight into the app, or point a WhatsApp forwarder bot (Twilio / WATI / Meta) at `POST /api/webhook/whatsapp` for hands-free background updates.
+
+> **Saved Permanently (No Re-Entry Needed):** Once you ingest screenshots or messages in the app, they are deduplicated and stored permanently in Google Cloud Storage — they stay active for everyone using the app even after the server idles or updates.
 
 ---
 
