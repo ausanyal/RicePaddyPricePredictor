@@ -488,26 +488,42 @@ def _normalize_iso_date(raw_date: str, default_date: str) -> str:
     return default_date
 
 
+KISANDEALS_UP_URLS = (
+    "https://www.kisandeals.com/mandiprices/PADDY-DHAN-BASMATI/UTTAR-PRADESH/ALL",
+    "https://www.kisandeals.com/mandiprices/PADDY-DHAN-BASMATI/UTTAR-PRADESH/BHARTHNA-APMC",
+    "https://www.kisandeals.com/mandiprices/PADDY-DHAN-BASMATI/UTTAR-PRADESH/ETAWAH-APMC",
+    "https://www.kisandeals.com/mandiprices/PADDY-DHAN-BASMATI/UTTAR-PRADESH/AURAIYA-APMC",
+)
+
+
+def _extract_inr_amount(cell_text: str) -> Optional[float]:
+    cleaned = re.sub(r"[₹,\s]", "", cell_text or "")
+    m = re.search(r"(-?\d+(?:\.\d+)?)", cleaned)
+    if not m:
+        return None
+    try:
+        return float(m.group(1))
+    except ValueError:
+        return None
+
+
 def _parse_data_gov_records(records: List[Dict[str, Any]], source_tag: str = "agmarknet_data_gov") -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
     today_str = _ist_today().isoformat()
     for rec in records:
         comm = str(rec.get("commodity") or "").upper()
         var_raw = str(rec.get("variety") or "")
-        combo = f"{comm} {var_raw}".upper()
+        var_up = var_raw.upper().strip()
+        combo = f"{comm} {var_up}".upper()
         if "RICE" in combo and "PADDY" not in combo and "DHAN" not in combo:
             continue
         if "PADDY" not in combo and "DHAN" not in combo and "BASMATI" not in combo:
             continue
-        m_var = re.search(r"\b(1718|1121|1509)\b", combo)
-        if not m_var:
-            continue
-        variety = m_var.group(1)
 
         market_name = str(rec.get("market") or rec.get("district") or "").strip()
         state_raw = str(rec.get("state") or "").upper()
         matched = match_mandi(f"{market_name} {state_raw}")
-        if not matched:
+        if not matched or matched[0] == "UP_OTHER":
             continue
         mandi_code, mandi_meta = matched
 
@@ -526,8 +542,32 @@ def _parse_data_gov_records(records: List[Dict[str, Any]], source_tag: str = "ag
         if p_max <= 0:
             p_max = p_modal
 
+        m_var = re.search(r"\b(1718|1121|1509)\b", combo)
+        is_generic_apmc = False
+        if m_var:
+            variety = m_var.group(1)
+            htype = "COMBINED" if any(k in combo for k in ("COMBINE", "COMBINED", "COM")) else "HATH"
+            q_note = "Agmarknet Official APMC Modal"
+            eff_source = source_tag
+        elif ("PADDY" in comm or "DHAN" in comm) and "SUPERFINE" in var_up and "BASMATI" in var_up:
+            if not (3800.0 <= p_modal <= 5500.0):
+                continue
+            variety = "1718"
+            htype = "COMBINED"
+            q_note = "Agmarknet Official APMC SuperFine Basmati Modal"
+            eff_source = source_tag
+        elif ("PADDY" in comm or "DHAN" in comm) and var_up == "BASMATI":
+            if not (3650.0 <= p_modal <= 4650.0):
+                continue
+            variety = "1509"
+            htype = "COMBINED"
+            q_note = "Agmarknet Official APMC Basmati Modal"
+            is_generic_apmc = True
+            eff_source = "kisandeals_apmc_generic" if source_tag.startswith("kisandeals") else source_tag
+        else:
+            continue
+
         q_date = _normalize_iso_date(str(rec.get("arrival_date") or ""), today_str)
-        htype = "COMBINED" if any(k in combo for k in ("COMBINE", "COMBINED", "COM")) else "HATH"
         out.append({
             "quote_date": q_date,
             "mandi_code": mandi_code,
@@ -543,8 +583,107 @@ def _parse_data_gov_records(records: List[Dict[str, Any]], source_tag: str = "ag
             "modal_price": round(p_modal, 1),
             "price_change": 0.0,
             "arrival_bags": None,
-            "quality_note": "Agmarknet Official APMC Modal",
-            "source": source_tag,
+            "quality_note": q_note,
+            "source": eff_source if not is_generic_apmc else eff_source,
+        })
+    return out
+
+
+def _parse_kisandeals_html(html_text: str) -> List[Dict[str, Any]]:
+    """
+    Parse structured UP APMC Basmati paddy auction tables from KisanDeals (mirroring official
+    UP Mandi Parishad / Agmarknet APMC daily entries, including Bharthna APMC, Etawah APMC,
+    Auraiya APMC, Siyana APMC, Ghiraur APMC, etc.).
+    """
+    out: List[Dict[str, Any]] = []
+    today_str = _ist_today().isoformat()
+    seen_keys = set()
+
+    for row_html in re.findall(r"<tr[^>]*>(.*?)</tr>", html_text, re.I | re.S):
+        raw_cells = [
+            re.sub(r"\s+", " ", html_lib.unescape(re.sub(r"<[^>]+>", " ", c))).strip()
+            for c in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", row_html, re.I | re.S)
+        ]
+        cells = [c for c in raw_cells if c]
+        if len(cells) < 9:
+            continue
+        comm_col, var_col, market_col, _dist_col, state_col = cells[0], cells[1], cells[2], cells[3], cells[4]
+        if comm_col.upper() == "COMMODITY" or var_col.upper() == "VARIETY":
+            continue
+        comm_up = comm_col.upper()
+        if "PADDY" not in comm_up or "BASMATI" not in comm_up:
+            continue
+        if "UTTAR PRADESH" not in state_col.upper() and state_col.upper() != "UP":
+            continue
+
+        matched = match_mandi(f"{market_col} UP")
+        if not matched or matched[0] == "UP_OTHER":
+            continue
+        mandi_code, mandi_meta = matched
+
+        p_min = _extract_inr_amount(cells[5])
+        p_modal = _extract_inr_amount(cells[6])
+        p_max = _extract_inr_amount(cells[7])
+        if p_modal is None or p_modal <= 0:
+            continue
+        if p_min is None or p_min <= 0:
+            p_min = p_modal
+        if p_max is None or p_max <= 0:
+            p_max = p_modal
+
+        date_cand = ""
+        for tail_c in cells[8:]:
+            m_d = re.search(r"\b(\d{1,2}[/\-]\d{1,2}[/\-]\d{2,4}|\d{4}[/\-]\d{1,2}[/\-]\d{1,2})\b", tail_c)
+            if m_d:
+                date_cand = m_d.group(1)
+                break
+        q_date = _normalize_iso_date(date_cand, today_str)
+
+        var_up = var_col.upper().strip()
+        m_var = re.search(r"\b(1718|1121|1509)\b", var_up)
+        if m_var:
+            if not (3400.0 <= p_modal <= 6500.0):
+                continue
+            variety = m_var.group(1)
+            q_note = f"Official APMC {var_col} Modal ({market_col})"
+            src_tag = "kisandeals_apmc"
+        elif "SUPERFINE" in var_up and "BASMATI" in var_up:
+            if not (3800.0 <= p_modal <= 5500.0):
+                continue
+            variety = "1718"
+            q_note = f"Official APMC SuperFine Basmati Modal ({market_col})"
+            src_tag = "kisandeals_apmc"
+        elif var_up == "BASMATI":
+            if not (3650.0 <= p_modal <= 4650.0):
+                continue
+            variety = "1509"
+            q_note = f"Official APMC Basmati Modal ({market_col})"
+            src_tag = "kisandeals_apmc_generic"
+        else:
+            continue
+
+        dedup_key = (q_date, mandi_code, variety, round(p_modal, 1))
+        if dedup_key in seen_keys:
+            continue
+        seen_keys.add(dedup_key)
+
+        out.append({
+            "quote_date": q_date,
+            "mandi_code": mandi_code,
+            "mandi_name": mandi_meta["name"],
+            "state": mandi_meta["state"],
+            "region": mandi_meta["region"],
+            "is_western_up": mandi_meta["is_western_up"],
+            "variety": variety,
+            "harvest_type": "COMBINED",
+            "crop_age": "NEW",
+            "min_price": round(p_min, 1),
+            "max_price": round(p_max, 1),
+            "modal_price": round(p_modal, 1),
+            "price_change": 0.0,
+            "arrival_bags": None,
+            "quality_note": q_note,
+            "source": src_tag,
         })
     return out
 
@@ -668,7 +807,7 @@ def fetch_live_mandi_public(timeout_sec: float = 3.5) -> Dict[str, Any]:
     # Tier B: No-key public HTML fallback (CommodityOnline UP Basmati)
     try:
         co_url = "https://www.commodityonline.com/mandiprices/paddy-dhan-basmati/uttar-pradesh"
-        co_html = http_get_text(co_url, timeout_sec=min(timeout_sec, 3.0))
+        co_html = http_get_text(co_url, timeout_sec=min(timeout_sec, 2.5))
         co_quotes = _parse_commodityonline_html(co_html)
         if co_quotes:
             latest_d = max(q["quote_date"] for q in co_quotes)
@@ -687,6 +826,50 @@ def fetch_live_mandi_public(timeout_sec: float = 3.5) -> Dict[str, Any]:
         errors.append("commodityonline.com: 0 structured UP 1718/1121/1509 rows parsed")
     except Exception as exc:
         errors.append(f"commodityonline.com: {exc}")
+
+    # Tier C: No-key public APMC HTML feed (KisanDeals UP + Bharthna / Etawah / Auraiya APMC)
+    kd_quotes: List[Dict[str, Any]] = []
+    kd_seen = set()
+
+    def _fetch_one_kd(kd_url: str) -> Tuple[str, Optional[str], Optional[str]]:
+        try:
+            return kd_url, http_get_text(kd_url, timeout_sec=min(timeout_sec, 3.0)), None
+        except Exception as kd_exc:
+            return kd_url, None, str(kd_exc)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(KISANDEALS_UP_URLS)) as kd_pool:
+        kd_results = list(kd_pool.map(_fetch_one_kd, KISANDEALS_UP_URLS))
+
+    kd_errs: List[str] = []
+    for _u, kd_html, kd_err in kd_results:
+        if kd_html:
+            for q in _parse_kisandeals_html(kd_html):
+                dkey = (q["quote_date"], q["mandi_code"], q["variety"], q["modal_price"])
+                if dkey not in kd_seen:
+                    kd_seen.add(dkey)
+                    kd_quotes.append(q)
+        elif kd_err:
+            kd_errs.append(kd_err)
+
+    if kd_quotes:
+        latest_d = max(q["quote_date"] for q in kd_quotes)
+        mandi_cnt = len({q["mandi_code"] for q in kd_quotes})
+        return {
+            "quotes": kd_quotes,
+            "is_live": True,
+            "meta": make_source_meta(
+                status="live",
+                synced_at=synced_at,
+                as_of_date=latest_d,
+                detail=f"UP APMC public spot (KisanDeals/Agmarknet): {len(kd_quotes)} quotes across {mandi_cnt} mandis",
+                error=None,
+                records_count=len(kd_quotes),
+            ),
+        }
+    if kd_errs:
+        errors.append(f"kisandeals.com: {kd_errs[0]}")
+    else:
+        errors.append("kisandeals.com: 0 UP Basmati APMC rows parsed")
 
     return {
         "quotes": [],

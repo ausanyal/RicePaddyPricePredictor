@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="dark light" />
   <title>DhanyaQuant UP — Basmati Paddy &amp; Sella Price Intelligence Terminal</title>
+  <link rel="manifest" href="/manifest.json" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -448,31 +449,39 @@
     </div>
   </main>
 
-  <!-- Modal 1: Live WhatsApp Mandi / Broker SMS Feed Ingestor -->
+  <!-- Modal 1: Live WhatsApp Mandi / Broker SMS & Screenshot Feed Ingestor -->
   <dialog id="ingestDialog" closedby="any" class="modal-dialog">
     <form method="dialog" class="modal-shell" id="ingestForm">
       <div class="modal-header">
         <div>
-          <div class="eyebrow">REAL-TIME WHATSAPP NLP PARSER</div>
-          <h3>Ingest Live WhatsApp Mandi or Broker Dispatch</h3>
+          <div class="eyebrow">REAL-TIME WHATSAPP NLP + SCREENSHOT OCR · CLOUD PERSISTED</div>
+          <h3>Ingest WhatsApp Screenshots or Broker Dispatches</h3>
         </div>
         <button type="button" class="btn-close" data-close-dialog="ingestDialog" aria-label="Close">✕</button>
       </div>
       <div class="modal-body">
-        <p class="modal-help">Paste one or more messages from <strong>INTERNATIONAL SMS SERVICE</strong>, Naya Bazar brokers, or Western UP arthiyas (or upload a fresh WhatsApp <code>.txt</code> export). Our parser extracts mandi rates, arrival bags, Sella/Golden deals, updates SQLite, and retrains all 9 forecast curves immediately.</p>
+        <p class="modal-help">Drop or upload <strong>WhatsApp screenshots</strong> (or press <kbd>⌘V</kbd> / <kbd>Ctrl+V</kbd> to paste an image), paste multiple forwarded messages directly from WhatsApp (no formatting needed), or upload a <code>.txt</code> chat export. Rates are saved permanently to Cloud Storage and retrain all 9 forecast curves immediately.</p>
+
+        <label class="screenshot-dropzone" id="screenshotDropzone">
+          <input type="file" id="inpWhatsappImages" accept="image/png,image/jpeg,image/webp" multiple hidden />
+          <span class="dropzone-title">📸 Drop / Tap to Upload WhatsApp Screenshots (PNG / JPG) — or Paste Image (⌘V)</span>
+          <span class="dropzone-sub" id="screenshotQueueStatus">Select up to 10 screenshots at once; OCR extracts all mandis &amp; rates automatically</span>
+        </label>
+
         <div class="modal-actions-inline">
           <button type="button" id="btnLoadSampleSms" class="btn btn-outline btn-sm">Load Sample Western UP Live SMS</button>
           <label class="btn btn-outline btn-sm file-btn">
             Upload WhatsApp .txt
             <input type="file" id="inpWhatsappFile" accept=".txt" hidden />
           </label>
+          <button type="button" id="btnClearIngest" class="btn btn-outline btn-sm">Clear</button>
         </div>
-        <textarea id="txtWhatsappInput" rows="10" required placeholder="*KHAIR MANDI-UP {खैर मंडी उत्तरप्रदेश}*&#10;1718 PADDY COMBINED 4550-4720+(40)&#10;1509 PADDY COMBINED 4380-4510+(25)&#10;FRESH ARRIVAL 18000 BAGS AROUND"></textarea>
+        <textarea id="txtWhatsappInput" rows="8" placeholder="Or paste raw forwarded WhatsApp messages directly (asterisks &amp; timestamps optional):&#10;DATED-28-11-2026&#10;KHAIR MANDI-UP {खैर मंडी उत्तरप्रदेश}&#10;1718 PADDY HATH 4900-5001+(00)&#10;1509 PADDY HATH 4600-4761+(50)&#10;FRESH ARRIVAL 10-12000 BAGS AROUND"></textarea>
         <div id="ingestResultBox" class="ingest-result" hidden></div>
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-outline" data-close-dialog="ingestDialog">Cancel</button>
-        <button type="submit" id="btnSubmitIngest" class="btn btn-gold">Parse &amp; Retrain Forecasts</button>
+        <button type="submit" id="btnSubmitIngest" class="btn btn-gold">Parse, Save &amp; Retrain Forecasts</button>
       </div>
     </form>
   </dialog>

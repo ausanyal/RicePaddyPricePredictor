@@ -690,6 +690,237 @@ FRESH ARRIVAL 7000 BAGS
         self.assertEqual(pm["1718"]["GOLDEN_SELLA"], 9700.0)
         self.assertEqual(pm["1121"]["STEAM"], 10925.0)
 
+    def test_bharthana_and_kisandeals_lower_doab_arbitrage(self):
+        # 1. Canonical directory & alias resolution for Bharthana / Bharthna APMC / Etawah / Auraiya / Kasganj
+        for alias, expected_code in (
+            ("Bharthna APMC UP", "BHARTHANA"),
+            ("*BHARTHANA MANDI-UP*", "BHARTHANA"),
+            ("भरथना मंडी", "BHARTHANA"),
+            ("Etawah APMC Uttar Pradesh", "ETAWAH"),
+            ("Auraiya APMC UP", "AURAIYA"),
+            ("Bidhuna Mandi UP", "AURAIYA"),
+            ("Kasganj Mandi-UP", "KASGANJ"),
+            ("Jasbantnagar Mandi (UP)", "JASWANTNAGAR"),
+        ):
+            matched = match_mandi(alias)
+            self.assertIsNotNone(matched, f"Failed to match {alias}")
+            self.assertEqual(matched[0], expected_code)
+
+        # 2. KisanDeals APMC HTML parser handles Bharthna SuperFine(Basmati) -> 1718, Basmati -> 1509, and rejects Sharbati/low outliers
+        kd_html = """
+        <table>
+          <tr><th>Commodity</th><th>Variety</th><th>Market (APMC)</th><th>District</th><th>State</th><th>Min Price ₹</th><th>Modal Price ₹</th><th>Max Price ₹</th><th>Change</th><th>Date</th></tr>
+          <tr>
+            <td>Paddy Basmati price in Bharthna APMC, Etawah district, Uttar Pradesh on 26/11/2026</td>
+            <td>SuperFine(Basmati)</td><td>Bharthna APMC</td><td>Etawah</td><td>Uttar Pradesh</td>
+            <td>₹3,800</td><td>₹4,274</td><td>₹4,500</td><td>₹219</td><td>25/11/2026</td>
+          </tr>
+          <tr>
+            <td>Paddy Basmati price in Bharthna APMC, Etawah district, Uttar Pradesh on 27/11/2026</td>
+            <td>Basmati</td><td>Bharthna APMC</td><td>Etawah</td><td>Uttar Pradesh</td>
+            <td>₹4,000</td><td>₹4,000</td><td>₹4,000</td><td>₹122</td><td>27/11/2026</td>
+          </tr>
+          <tr>
+            <td>Paddy Basmati price in Siyana APMC, Bulandshahar district, Uttar Pradesh on 28/11/2026</td>
+            <td>Basmati 1509</td><td>Siyana APMC</td><td>Bulandshahar</td><td>Uttar Pradesh</td>
+            <td>₹3,900</td><td>₹3,950</td><td>₹4,000</td><td>₹200</td><td>28/11/2026</td>
+          </tr>
+          <tr>
+            <td>Paddy Basmati price in Ajuha APMC, Prayagraj district, Uttar Pradesh on 28/11/2026</td>
+            <td>SuperFine(Basmati)</td><td>Etawah APMC</td><td>Etawah</td><td>Uttar Pradesh</td>
+            <td>₹2,500</td><td>₹2,500</td><td>₹2,500</td><td>—</td><td>28/11/2026</td>
+          </tr>
+          <tr>
+            <td>Wheat price in Bharthna APMC, Etawah district, Uttar Pradesh on 26/11/2026</td>
+            <td>Other</td><td>Bharthna APMC</td><td>Etawah</td><td>Uttar Pradesh</td>
+            <td>₹2,550</td><td>₹2,668</td><td>₹2,760</td><td>₹91</td><td>26/11/2026</td>
+          </tr>
+        </table>
+        """
+        kd_quotes = live_sources._parse_kisandeals_html(kd_html)
+        self.assertEqual(len(kd_quotes), 3)
+        by_mv = {(q["mandi_code"], q["variety"]): q for q in kd_quotes}
+        self.assertEqual(by_mv[("BHARTHANA", "1718")]["modal_price"], 4274.0)
+        self.assertEqual(by_mv[("BHARTHANA", "1718")]["source"], "kisandeals_apmc")
+        self.assertEqual(by_mv[("BHARTHANA", "1509")]["modal_price"], 4000.0)
+        self.assertEqual(by_mv[("BHARTHANA", "1509")]["source"], "kisandeals_apmc_generic")
+        self.assertEqual(by_mv[("BULANDSHAHR", "1509")]["modal_price"], 3950.0)
+
+        # 3. Tier C fallback in fetch_live_mandi_public succeeds when CommodityOnline returns 403
+        def fake_mandi_http(url: str, timeout_sec: float = 3.0, headers=None) -> str:
+            if "commodityonline.com" in url:
+                raise urllib.error.HTTPError(url, 403, "Forbidden", hdrs={}, fp=None)
+            if "kisandeals.com" in url:
+                return kd_html
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        with mock.patch.dict(os.environ, {"DATA_GOV_API_KEY": ""}):
+            with mock.patch.object(live_sources, "http_get_text", side_effect=fake_mandi_http):
+                res = live_sources.fetch_live_mandi_public(timeout_sec=2.0)
+        self.assertTrue(res["is_live"])
+        self.assertEqual(res["meta"]["status"], "live")
+        self.assertGreaterEqual(len(res["quotes"]), 3)
+
+        # 4. Bharthana Mandi appears in Western UP arbitrage as a cheap STRONG BUY POCKET
+        with tempfile.TemporaryDirectory() as tmpdir:
+            test_db = os.path.join(tmpdir, "bharthana.db")
+            rebuild_database(force=True, db_path=test_db)
+            persist_live_market_updates(
+                {
+                    "fetched_paddy_quotes": kd_quotes,
+                    "fetched_rice_quotes": [],
+                    "fx_rate": 92.99,
+                    "fx_date": "2026-11-27",
+                    "fx_is_live": False,
+                    "weather_date": "2026-11-27",
+                    "weather_is_live": False,
+                },
+                db_path=test_db,
+            )
+            snap = build_full_intelligence_snapshot("aligarh", db_path=test_db)
+            arb_1718 = {r["mandi_code"]: r for r in snap["varieties"]["1718"]["mandi_arbitrage"]}
+            arb_1509 = {r["mandi_code"]: r for r in snap["varieties"]["1509"]["mandi_arbitrage"]}
+            self.assertIn("BHARTHANA", arb_1718)
+            self.assertIn("BHARTHANA", arb_1509)
+            self.assertLess(arb_1718["BHARTHANA"]["landed_mill_gate_qtl"], arb_1718["KHAIR"]["landed_mill_gate_qtl"])
+            self.assertEqual(arb_1509["BHARTHANA"]["arb_signal"], "STRONG BUY POCKET")
+
+    def test_multi_block_forwarded_whatsapp_ocr_webhook_and_gcs_restore(self):
+        import base64
+        from backend import cloud_state
+        import backend.database as db_mod
+        from tests.e2e.test_e2e_api import EphemeralServerHarness, _failing_urlopen
+
+        # 1. Exact un-asterisked multi-message forwarded format from mill owner's 28-11-2026 screenshots
+        forwarded_paste = """Forwarded
+INTERNATIONAL SMS SERVICE
+(86193-06785)
+DATED-28-11-2026
+
+SAMBHAL MANDI-UP {संभल मंडी उत्तरप्रदेश}
+*****
+RH10 PADDY HATH 3750-3880+(80)
+FRESH ARRIVAL 4-5000 BAGS AROUND
+
+Forwarded
+INTERNATIONAL SMS SERVICE
+DATED-28-11-2026
+JAHANGIRABAD MANDI-UP {जहांगीराबाद मंडी उत्तरप्रदेश}
+1718 PADDY HATH 5000-5151+(120)
+1509 PADDY HATH 4600-4800+(50)
+1847 PADDY HATH 4400-4500+(50)
+FRESH ARRIVAL 30000 BAGS AROUND
+
+Forwarded
+INTERNATIONAL SMS SERVICE
+DATED-28-11-2026
+KHAIR MANDI-UP {खैर मंडी उत्तरप्रदेश}
+1121 PADDY HATH 5000-5101+(00)
+1885 PADDY HATH 4800-4901+(00)
+1718 PADDY HATH 4900-5001+(00)
+1509 PADDY HATH 4600-4761+(50)
+1847 PADDY HATH 4450-4550+(00)
+FRESH ARRIVAL 10-12000 BAGS AROUND
+
+Forwarded
+INTERNATIONAL SMS SERVICE
+DATED-28-11-2026
+MOTH MANDI-UP {मोठ मंडी उत्तरप्रदेश}
+1718 PADDY COMBINED
+RATE-4500-4970
+PESTICIDES FREE EU-PASS PADDY
+FRESH ARRIVAL 40-45000 BAGS AROUND
+
+Forwarded
+INTERNATIONAL SMS SERVICE
+DATED-28-11-2026
+CHIRGAON MANDI-UP {चिरगांव मंडी उत्तरप्रदेश}
+1718 PADDY COMBINED 4600-4930
+1509 PADDY COMBINED 4400-4671
+FRESH AMERIVAL 12-15000 BAGS AROUND
+
+Forwarded
+INTERNATIONAL SMS SERVICE
+DATED-28-11-2026
+ETAH MANDI-UP {एटा मंडी उत्तरप्रदेश}
+1718 PADDY HATH 4700-4850+(25)
+1718 COMBINED 4500-4750+(00)
+1509 PADDY HATH 4450-4550+(00)
+FRESH ARRIVAL 15000 BAGS AROUND
+"""
+        parsed = parse_whatsapp_corpus(forwarded_paste)
+        codes = {q["mandi_code"] for q in parsed["paddy_quotes"]}
+        self.assertEqual(codes, {"JAHANGIRABAD", "KHAIR", "MOTH", "CHIRGAON", "ETAH"})
+        self.assertEqual(len(parsed["paddy_quotes"]), 14)
+        moth_q = next(q for q in parsed["paddy_quotes"] if q["mandi_code"] == "MOTH")
+        self.assertEqual(moth_q["min_price"], 4500.0)
+        self.assertEqual(moth_q["max_price"], 4970.0)
+        self.assertEqual(moth_q["arrival_bags"], 45000)
+        self.assertIn("EU-Pass", moth_q["quality_note"])
+
+        # 2. Test /api/ingest-whatsapp-image and /api/webhook/whatsapp (Twilio form-urlencoded + JSON)
+        fake_png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * 64).decode("ascii")
+        with mock.patch("urllib.request.urlopen", side_effect=_failing_urlopen):
+            with mock.patch("backend.server.ocr_whatsapp_images", return_value=forwarded_paste):
+                with EphemeralServerHarness(copy_seed=True) as h:
+                    st_img, _, img_res = h.post_json(
+                        "/api/ingest-whatsapp-image",
+                        {"images": [f"data:image/png;base64,{fake_png}"], "cluster": "aligarh"},
+                    )
+                    self.assertEqual(st_img, 200)
+                    self.assertEqual(img_res["ingestion"]["paddy_extracted"], 14)
+                    self.assertEqual(img_res["snapshot"]["latest_market_date"], "2026-11-28")
+
+                    # Twilio form-urlencoded webhook
+                    form_body = "Body=" + urllib.parse.quote(
+                        "DATED-28-11-2026\nALIGARH MANDI-UP\n1718 PADDY HATH 4900-5125+(75)\nFRESH ARRIVAL 25-30000 BAGS AROUND"
+                    )
+                    st_wh, _, raw_wh = h.request(
+                        "POST",
+                        "/api/webhook/whatsapp",
+                        body=form_body.encode("utf-8"),
+                        headers={"Content-Type": "application/x-www-form-urlencoded"},
+                    )
+                    self.assertEqual(st_wh, 200)
+                    wh_data = json.loads(raw_wh.decode("utf-8"))
+                    self.assertTrue(wh_data["ok"])
+                    self.assertEqual(wh_data["ingestion"]["paddy_extracted"], 1)
+
+        # 3. Durable GCS state save & cold-start restore across rebuild_database(force=True)
+        saved_store: Dict[str, Any] = {}
+
+        def fake_upload(bucket: str, payload: Dict[str, Any], **kwargs) -> bool:
+            saved_store["payload"] = json.loads(json.dumps(payload))
+            return True
+
+        def fake_download(bucket: str, **kwargs):
+            return saved_store.get("payload")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            prod_sim_db = os.path.join(tmpdir, "prod_sim.db")
+            with mock.patch.object(db_mod, "DB_PATH", prod_sim_db), \
+                 mock.patch.dict(os.environ, {"GCS_STATE_BUCKET": "test-bucket"}), \
+                 mock.patch("backend.database.upload_gcs_state", side_effect=fake_upload), \
+                 mock.patch("backend.database.download_gcs_state", side_effect=fake_download):
+                rebuild_database(force=True, db_path=prod_sim_db)
+                ing = ingest_live_whatsapp_text(forwarded_paste, db_path=prod_sim_db)
+                self.assertEqual(ing["paddy_extracted"], 14)
+                self.assertTrue(ing["persisted_cloud"])
+                self.assertIn("payload", saved_store)
+                # Ensure phone numbers were redacted before cloud upload
+                self.assertNotIn("86193-06785", saved_store["payload"]["whatsapp_drops"][0]["raw_text"])
+
+                # Simulate container cold-start / new Cloud Run deployment wiping local disk
+                os.remove(prod_sim_db)
+                rebuilt = rebuild_database(force=True, db_path=prod_sim_db)
+                self.assertEqual(rebuilt.get("cloud_drops_restored"), 1)
+                snap_restored = build_full_intelligence_snapshot("aligarh", db_path=prod_sim_db)
+                self.assertEqual(snap_restored["latest_market_date"], "2026-11-28")
+                arb_1718 = {r["mandi_code"]: r for r in snap_restored["varieties"]["1718"]["mandi_arbitrage"]}
+                self.assertEqual(arb_1718["ETAH"]["quote_date"], "2026-11-28")
+                self.assertIn("MOTH", arb_1718)
+                self.assertIn("CHIRGAON", arb_1718)
+
 
 if __name__ == "__main__":
     unittest.main()

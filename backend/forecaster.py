@@ -1262,21 +1262,16 @@ def compute_mandi_arbitrage_table(
         if max_pq and max_pq["md"]
         else (dt.date.today() - dt.timedelta(days=30)).isoformat()
     )
+    # Pull most recent quote per mandi within rolling 30-day active window, preferring variety-specific
+    # quotes over generic APMC "Basmati" fallbacks when a mandi has a recent variety-specific print.
     rows = conn.execute(
         """
         SELECT pq.*
         FROM paddy_quotes pq
-        INNER JOIN (
-            SELECT mandi_code, MAX(quote_date) AS max_d
-            FROM paddy_quotes
-            WHERE variety = ? AND quote_date >= ? AND quote_date <= ?
-            GROUP BY mandi_code
-        ) latest
-        ON pq.mandi_code = latest.mandi_code AND pq.quote_date = latest.max_d
-        WHERE pq.variety = ?
-        ORDER BY pq.is_western_up DESC, pq.quote_date DESC
+        WHERE pq.variety = ? AND pq.quote_date >= ? AND pq.quote_date <= ?
+        ORDER BY pq.is_western_up DESC, pq.quote_date DESC, pq.id DESC
         """,
-        (variety, window_start, max_quote_cap, variety),
+        (variety, window_start, max_quote_cap),
     ).fetchall()
 
     hath_discount = 310.0 if variety == "1718" else (325.0 if variety == "1121" else 335.0)
@@ -1284,13 +1279,33 @@ def compute_mandi_arbitrage_table(
     driage_loss_pct = excess_moisture * 1.15
     bardana_inr = round(max(0.0, float(bardana_per_qtl)), 1)
     by_mandi: Dict[str, Dict[str, Any]] = {}
-
+    chosen_rows: Dict[str, sqlite3.Row] = {}
     for r in rows:
         code = r["mandi_code"]
+        if code not in MANDI_DIRECTORY:
+            continue
+        src = str(r["source"] or "")
+        is_generic = src == "kisandeals_apmc_generic"
+        if code not in chosen_rows:
+            chosen_rows[code] = r
+            continue
+        cur = chosen_rows[code]
+        cur_src = str(cur["source"] or "")
+        cur_generic = cur_src == "kisandeals_apmc_generic"
+        if cur_generic and not is_generic:
+            # Prefer explicit variety quote if within 7 days of generic APMC fallback
+            try:
+                gap_d = (dt.date.fromisoformat(cur["quote_date"]) - dt.date.fromisoformat(r["quote_date"])).days
+            except ValueError:
+                gap_d = 99
+            if gap_d <= 7:
+                chosen_rows[code] = r
+        elif r["quote_date"] == cur["quote_date"] and cur["harvest_type"] != "COMBINED" and r["harvest_type"] == "COMBINED":
+            chosen_rows[code] = r
+
+    for code, r in chosen_rows.items():
         meta = MANDI_DIRECTORY.get(code)
         if not meta:
-            continue
-        if code in by_mandi and by_mandi[code]["raw_harvest_type"] == "COMBINED" and r["harvest_type"] != "COMBINED":
             continue
 
         is_comb = r["harvest_type"] == "COMBINED"

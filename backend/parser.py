@@ -39,13 +39,13 @@ MANDI_DIRECTORY: Dict[str, Dict[str, Any]] = {
         "name": "Hathras Mandi", "district": "Hathras", "state": "UP", "region": "Western UP",
         "is_western_up": 1, "lat": 27.5950, "lon": 78.0520,
         "dist_km": {"aligarh": 36, "bulandshahr": 104, "mathura": 44, "bareilly": 190},
-        "aliases": ["HATHRAS MANDI", "हाथरस मंडी"],
+        "aliases": ["HATHRAS MANDI", "HAATHRAS", "HAATHRAS APMC", "हाथरस मंडी"],
     },
     "CHARRA": {
         "name": "Charra Mandi", "district": "Aligarh", "state": "UP", "region": "Western UP",
         "is_western_up": 1, "lat": 27.9380, "lon": 78.4040,
         "dist_km": {"aligarh": 38, "bulandshahr": 86, "mathura": 98, "bareilly": 138},
-        "aliases": ["CHARRA MANDI", "छर्रा मंडी"],
+        "aliases": ["CHARRA MANDI", "CHHARRA", "CHHRRA", "छर्रा मंडी"],
     },
     "ATRAULI": {
         "name": "Atrauli Mandi", "district": "Aligarh", "state": "UP", "region": "Western UP",
@@ -57,7 +57,7 @@ MANDI_DIRECTORY: Dict[str, Dict[str, Any]] = {
         "name": "Bulandshahr Mandi", "district": "Bulandshahr", "state": "UP", "region": "Western UP",
         "is_western_up": 1, "lat": 28.4070, "lon": 77.8498,
         "dist_km": {"aligarh": 68, "bulandshahr": 8, "mathura": 125, "bareilly": 182},
-        "aliases": ["BULENDSAHAR", "BULANDSHAHR", "BULANDSAHAR", "बुलंदशहर"],
+        "aliases": ["BULENDSAHAR", "BULANDSHAHR", "BULANDSAHAR", "SIYANA APMC", "SIYANA", "AURANGABAD MANDI", "बुलंदशहर"],
     },
     "JAHANGIRABAD": {
         "name": "Jahangirabad Mandi", "district": "Bulandshahr", "state": "UP", "region": "Western UP",
@@ -93,7 +93,7 @@ MANDI_DIRECTORY: Dict[str, Dict[str, Any]] = {
         "name": "Mathura Mandi", "district": "Mathura", "state": "UP", "region": "Western UP",
         "is_western_up": 1, "lat": 27.4924, "lon": 77.6737,
         "dist_km": {"aligarh": 65, "bulandshahr": 125, "mathura": 8, "bareilly": 225},
-        "aliases": ["MATHURA", "मथुरा"],
+        "aliases": ["MATHURA", "GOVERDHAN", "GOVARDHAN", "मथुरा"],
     },
     "KOSI_KALAN": {
         "name": "Kosi Kalan Mandi", "district": "Mathura", "state": "UP", "region": "Western UP",
@@ -105,7 +105,13 @@ MANDI_DIRECTORY: Dict[str, Dict[str, Any]] = {
         "name": "Etah Mandi", "district": "Etah", "state": "UP", "region": "Western UP",
         "is_western_up": 1, "lat": 27.5580, "lon": 78.6620,
         "dist_km": {"aligarh": 70, "bulandshahr": 135, "mathura": 108, "bareilly": 128},
-        "aliases": ["ETAH MANDI", "एटा मंडी"],
+        "aliases": ["ETAH MANDI", "ETAH APMC", "एटा मंडी"],
+    },
+    "KASGANJ": {
+        "name": "Kasganj Mandi", "district": "Kasganj", "state": "UP", "region": "Western UP",
+        "is_western_up": 1, "lat": 27.8085, "lon": 78.6458,
+        "dist_km": {"aligarh": 58, "bulandshahr": 115, "mathura": 104, "bareilly": 108},
+        "aliases": ["KASGANJ", "KASGANJ MANDI", "KASGANJ APMC", "कासगंज", "कासगंज मंडी"],
     },
     "SAMBHAL": {
         "name": "Sambhal Mandi", "district": "Sambhal", "state": "UP", "region": "Western UP",
@@ -123,7 +129,7 @@ MANDI_DIRECTORY: Dict[str, Dict[str, Any]] = {
         "name": "Bahjoi Mandi", "district": "Sambhal", "state": "UP", "region": "Western UP",
         "is_western_up": 1, "lat": 28.3950, "lon": 78.6250,
         "dist_km": {"aligarh": 78, "bulandshahr": 88, "mathura": 142, "bareilly": 88},
-        "aliases": ["BAHJOI", "बहजोई"],
+        "aliases": ["BAHJOI", "BHEHJOI", "BHEHJOI APMC", "बहजोई"],
     },
     "HASANPUR": {
         "name": "Hasanpur Mandi", "district": "Amroha", "state": "UP", "region": "Western UP",
@@ -165,13 +171,31 @@ MANDI_DIRECTORY: Dict[str, Dict[str, Any]] = {
         "name": "Ujhani Mandi", "district": "Budaun", "state": "UP", "region": "Western UP",
         "is_western_up": 1, "lat": 28.0050, "lon": 79.0050,
         "dist_km": {"aligarh": 105, "bulandshahr": 135, "mathura": 155, "bareilly": 62},
-        "aliases": ["UJHANI", "उझानी"],
+        "aliases": ["UJHANI", "WAZIRGANJ", "WAZIRGANJ APMC", "उझानी", "वजीरगंज"],
+    },
+    "BHARTHANA": {
+        "name": "Bharthana Mandi", "district": "Etawah", "state": "UP", "region": "Western UP",
+        "is_western_up": 1, "lat": 26.7525, "lon": 79.2289,
+        "dist_km": {"aligarh": 172, "bulandshahr": 238, "mathura": 176, "bareilly": 185},
+        "aliases": ["BHARTHANA", "BHARTHNA", "BHARTHNA APMC", "BHARTHANA MANDI", "BARTHANA", "भरथना", "भरथना मंडी"],
     },
     "JASWANTNAGAR": {
         "name": "Jaswantnagar Mandi", "district": "Etawah", "state": "UP", "region": "Western UP",
         "is_western_up": 1, "lat": 26.8820, "lon": 78.8950,
         "dist_km": {"aligarh": 148, "bulandshahr": 215, "mathura": 150, "bareilly": 195},
-        "aliases": ["JASHWANAGAR", "JASWANTNAGAR"],
+        "aliases": ["JASHWANAGAR", "JASWANTNAGAR", "JASBANTNAGAR", "JASHBANTNAGAR", "JASWANTNAGR", "जसवंतनगर"],
+    },
+    "ETAWAH": {
+        "name": "Etawah Mandi", "district": "Etawah", "state": "UP", "region": "Western UP",
+        "is_western_up": 1, "lat": 26.7856, "lon": 79.0150,
+        "dist_km": {"aligarh": 156, "bulandshahr": 222, "mathura": 160, "bareilly": 188},
+        "aliases": ["ETAWAH", "ETAWAH APMC", "ETAWAH MANDI", "ETWAH", "इटावा", "इटावा मंडी"],
+    },
+    "AURAIYA": {
+        "name": "Auraiya / Bidhuna Mandi", "district": "Auraiya", "state": "UP", "region": "Western UP",
+        "is_western_up": 1, "lat": 26.4636, "lon": 79.5092,
+        "dist_km": {"aligarh": 212, "bulandshahr": 278, "mathura": 216, "bareilly": 220},
+        "aliases": ["AURAIYA", "AURAIYA APMC", "AURAIYA MANDI", "BIDHUNA", "ACHHALDA", "BABARPUR", "औरैया", "बिधूना"],
     },
     "CHHIBRAMAU": {
         "name": "Chhibramau Mandi", "district": "Kannauj", "state": "UP", "region": "Western UP",
@@ -179,23 +203,35 @@ MANDI_DIRECTORY: Dict[str, Dict[str, Any]] = {
         "dist_km": {"aligarh": 155, "bulandshahr": 220, "mathura": 185, "bareilly": 145},
         "aliases": ["CHHIBRAMAU"],
     },
+    "MOTH": {
+        "name": "Moth Mandi", "district": "Jhansi", "state": "UP", "region": "UP Bundelkhand",
+        "is_western_up": 1, "lat": 25.7210, "lon": 78.9430,
+        "dist_km": {"aligarh": 238, "bulandshahr": 304, "mathura": 228, "bareilly": 285},
+        "aliases": ["MOTH MANDI", "MOTH APMC", "MOTH", "मोठ मंडी", "मोठ"],
+    },
+    "CHIRGAON": {
+        "name": "Chirgaon Mandi", "district": "Jhansi", "state": "UP", "region": "UP Bundelkhand",
+        "is_western_up": 1, "lat": 25.5760, "lon": 78.8180,
+        "dist_km": {"aligarh": 252, "bulandshahr": 318, "mathura": 242, "bareilly": 298},
+        "aliases": ["CHIRGAON MANDI", "CHIRGAON", "CHIRAGON", "चिरगांव मंडी", "चिरगांव"],
+    },
     "JALAUN": {
-        "name": "Jalaun / Moth Belt", "district": "Jalaun", "state": "UP", "region": "UP Bundelkhand",
+        "name": "Jalaun / Orai Belt", "district": "Jalaun", "state": "UP", "region": "UP Bundelkhand",
         "is_western_up": 1, "lat": 26.1450, "lon": 79.3350,
         "dist_km": {"aligarh": 265, "bulandshahr": 330, "mathura": 255, "bareilly": 310},
-        "aliases": ["JALAUN", "JALUAN", "MOTH MANDI", "BABERU", "RAJAPUR", "KARVI", "CHIRGAON"],
+        "aliases": ["JALAUN", "JALUAN", "ORAI", "BABERU", "RAJAPUR", "KARVI", "KARWI", "SAMTHAR"],
     },
     "MAINPURI": {
         "name": "Mainpuri Mandi", "district": "Mainpuri", "state": "UP", "region": "Western UP",
         "is_western_up": 1, "lat": 27.2352, "lon": 79.0277,
         "dist_km": {"aligarh": 138, "bulandshahr": 205, "mathura": 160, "bareilly": 155},
-        "aliases": ["MAINPURI", "MAINPURI MANDI", "मैनपुरी", "मैनपुरी मंडी"],
+        "aliases": ["MAINPURI", "MAINPURI MANDI", "GHIRAUR APMC", "GHIRAUR", "GHIROR", "मैनपुरी", "मैनपुरी मंडी"],
     },
     "SAHARANPUR": {
         "name": "Saharanpur Mandi", "district": "Saharanpur", "state": "UP", "region": "Western UP",
         "is_western_up": 1, "lat": 29.9680, "lon": 77.5552,
         "dist_km": {"aligarh": 275, "bulandshahr": 205, "mathura": 320, "bareilly": 305},
-        "aliases": ["SAHARANPUR", "SAHARANPUR MANDI", "सहारनपुर", "सहारनपुर मंडी"],
+        "aliases": ["SAHARANPUR", "SAHARANPUR MANDI", "GANGOH", "सहारनपुर", "सहारनपुर मंडी"],
     },
     "SHAMLI": {
         "name": "Shamli Mandi", "district": "Shamli", "state": "UP", "region": "Western UP",
@@ -406,9 +442,100 @@ def extract_price_delta(text: str) -> float:
     return 0.0
 
 
+_NON_HEADER_TOKENS = (
+    "1718", "1121", "1509", "1401", "1847", "1885", "1692",
+    "RH10", "SARBATI", "SHARBATI", "SUGANDHA", "TAJ",
+    "SELA", "SELLA", "STEAM", "ARRIVAL", "AMERIVAL", "BAGS",
+    "BOLI", "RATE-", "CONTACT FOR", "SMS SERVICE", "DATED",
+    "FORWARDED", "PESTICIDE", "VYAPAR", "QUANTITY", "KETT",
+)
+
+
+def _detect_mandi_header_line(ln: str) -> Optional[Tuple[str, Dict[str, Any]]]:
+    lu = ln.upper().strip()
+    if not lu or len(lu) > 90:
+        return None
+    if any(tok in lu for tok in _NON_HEADER_TOKENS):
+        return None
+    m_star = re.search(r"\*([^\*\n]{3,65})\*", ln)
+    if m_star:
+        matched = match_mandi(m_star.group(1).strip())
+        if matched:
+            return matched
+    if any(k in lu for k in ("MANDI", "APMC", "मंडी")):
+        matched = match_mandi(ln)
+        if matched:
+            return matched
+    return None
+
+
+def _extract_paddy_from_section(
+    sec_lines: List[str],
+    sec_upper: str,
+    iso_date: str,
+    mandi_code: str,
+    mandi_meta: Dict[str, Any],
+    source_tag: str,
+) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    arr_bags = extract_arrival_bags(sec_lines)
+    for idx, ln in enumerate(sec_lines):
+        lu = ln.upper()
+        for var in ("1718", "1121", "1509", "1401", "1847", "1885"):
+            if not re.search(r"\b" + var + r"\b", lu):
+                continue
+            if not any(k in lu for k in ("PADDY", "COMBINED", "HATH", "COM")):
+                continue
+            if any(k in lu for k in ("COMBINED", " COM ", "HATH+COMBINED")) or lu.endswith("COM"):
+                htype = "COMBINED"
+            elif "HATH" in lu:
+                htype = "HATH"
+            else:
+                htype = "COMBINED" if mandi_meta["state"] in ("PB", "RJ", "MP") else "HATH"
+
+            probe = ln
+            if not re.search(r"\b[2-6]\d{3}\b", ln) and idx + 1 < len(sec_lines):
+                nxt = sec_lines[idx + 1]
+                if not any(other in nxt for other in ("1718", "1121", "1509", "1401", "1847", "1885")):
+                    probe = ln + " " + nxt
+
+            cleaned_probe = re.sub(r"\(\s*20\d{2}\s*\)", " ", probe)
+            cleaned_probe = re.sub(r"\b(1718|1121|1509|1401|1847|1885|1692|202\d|203\d)\b", " ", cleaned_probe)
+            cleaned_probe = re.sub(r"\d+\s*BAGS.*", "", cleaned_probe, flags=re.I)
+            prices = [int(p) for p in re.findall(r"\b([2-6]\d{3})\b", cleaned_probe)]
+            if not prices:
+                continue
+            p_min = float(min(prices))
+            p_max = float(max(prices))
+            if p_max - p_min > 1200:
+                p_min = p_max - 300.0
+            p_modal = round(p_min * 0.38 + p_max * 0.62, 1)
+            delta = extract_price_delta(probe)
+            out.append({
+                "quote_date": iso_date,
+                "mandi_code": mandi_code,
+                "mandi_name": mandi_meta["name"],
+                "state": mandi_meta["state"],
+                "region": mandi_meta["region"],
+                "is_western_up": mandi_meta["is_western_up"],
+                "variety": var,
+                "harvest_type": htype,
+                "crop_age": "OLD" if "OLD" in lu else "NEW",
+                "min_price": p_min,
+                "max_price": p_max,
+                "modal_price": p_modal,
+                "price_change": delta,
+                "arrival_bags": arr_bags,
+                "quality_note": "EU-Pass / Pesticide Free" if "EU" in sec_upper else ("Organic" if "ORGANIC" in lu else "FAQ Standard"),
+                "source": source_tag,
+            })
+    return out
+
+
 def parse_whatsapp_corpus(raw_text: str, source_tag: str = "whatsapp_export") -> Dict[str, List[Dict[str, Any]]]:
     """
-    Parse full WhatsApp export or pasted multi-message text into:
+    Parse full WhatsApp export, multi-message forwarded copy-paste (with or without *asterisks*),
+    or OCR text from WhatsApp screenshots into:
       - paddy_quotes
       - rice_quotes
       - market_events
@@ -435,10 +562,25 @@ def parse_whatsapp_corpus(raw_text: str, source_tag: str = "whatsapp_export") ->
         body = raw_text[start_pos:end_pos].strip()
         matches.append((ts_date, ts_time, sender, body))
 
-    # If user pasted raw broker message(s) without WhatsApp timestamp prefix, wrap as today's message
+    # If user pasted forwarded broker message(s) or OCR'd screenshots without [DD/MM/YY] chat headers,
+    # split multi-message blocks cleanly on "Forwarded" or "INTERNATIONAL SMS SERVICE" markers.
     if not matches and raw_text.strip():
         today_str = dt.date.today().strftime("%d/%m/%Y")
-        matches = [(today_str, "12:00 pm", "Manual Broker Drop", raw_text)]
+        chunks = re.split(
+            r"(?im)^(?=(?:[^\w\n]*Forwarded\b|\*?INTERNATIONAL\s+SMS\s+SERVICE\*?))",
+            raw_text.strip(),
+        )
+        carry_ts = today_str
+        for ch in chunks:
+            ch_s = ch.strip()
+            if not ch_s:
+                continue
+            m_dt = re.search(r"DATED[-:\s]*(\d{1,2}[/\-]+\d{1,2}[/\-]+\d{2,4})", ch_s, re.I)
+            if m_dt:
+                carry_ts = re.sub(r"[/\-]+", "/", m_dt.group(1))
+            matches.append((carry_ts, "12:00 pm", "Manual Broker Drop", ch_s))
+        if not matches:
+            matches = [(today_str, "12:00 pm", "Manual Broker Drop", raw_text)]
 
     paddy_quotes: List[Dict[str, Any]] = []
     rice_quotes: List[Dict[str, Any]] = []
@@ -477,80 +619,52 @@ def parse_whatsapp_corpus(raw_text: str, source_tag: str = "whatsapp_export") ->
                 "raw_excerpt": " | ".join(lines[:5])[:300],
             })
 
-        # 3. Check Mandi Paddy Dispatch
-        m_hdr = re.search(r"\*([^\*\n]*MANDI[^\*\n]*)\*", body, re.I)
-        if not m_hdr:
-            # Also catch "*RAJAPUR (UTTARPARDESH)*" style mandi blocks containing PADDY/COMBINED/HATH
-            m_alt = re.search(r"\*([A-Z\s]+?\((?:UTTARPARDESH|UTTAR PRADESH|UP|HARYANA|PUNJAB|MP)\))\*", body, re.I)
-            if m_alt and any(k in body_upper for k in ("PADDY", "COMBINED", "HATH")):
-                m_hdr = m_alt
-        if not m_hdr and any(k in body_upper for k in ("PADDY", "COMBINED", "HATH")):
-            # Catch "*MAINPURI*", "*PILIBHIT*", etc. when match_mandi succeeds
-            for m_cand in re.finditer(r"\*([^\*\n]{3,55})\*", body):
-                if match_mandi(m_cand.group(1)):
-                    m_hdr = m_cand
-                    break
+        # 3. Check Mandi Paddy Dispatch (supports *asterisk* headers, un-asterisked UI/OCR headers, and multi-mandi pastes)
+        sections: List[Tuple[str, Dict[str, Any], List[str]]] = []
+        cur_mandi: Optional[Tuple[str, Dict[str, Any]]] = None
+        cur_lines: List[str] = []
+        for ln in lines:
+            hdr_hit = _detect_mandi_header_line(ln)
+            if hdr_hit is not None:
+                if cur_mandi is not None and cur_lines:
+                    sections.append((cur_mandi[0], cur_mandi[1], cur_lines))
+                cur_mandi = hdr_hit
+                cur_lines = []
+            elif cur_mandi is not None:
+                cur_lines.append(ln)
+        if cur_mandi is not None and cur_lines:
+            sections.append((cur_mandi[0], cur_mandi[1], cur_lines))
 
-        if m_hdr:
-            hdr_str = m_hdr.group(1).strip()
-            matched = match_mandi(hdr_str)
-            if matched:
-                mandi_code, mandi_meta = matched
-                arr_bags = extract_arrival_bags(lines)
-                for idx, ln in enumerate(lines):
-                    lu = ln.upper()
-                    for var in ("1718", "1121", "1509", "1401", "1847", "1885"):
-                        if not re.search(r"\b" + var + r"\b", lu):
-                            continue
-                        if not any(k in lu for k in ("PADDY", "COMBINED", "HATH", "COM")):
-                            continue
-                        if any(k in lu for k in ("COMBINED", " COM ", "HATH+COMBINED")) or lu.endswith("COM"):
-                            htype = "COMBINED"
-                        elif "HATH" in lu:
-                            htype = "HATH"
-                        else:
-                            htype = "COMBINED" if mandi_meta["state"] in ("PB", "RJ", "MP") else "HATH"
+        if not sections:
+            m_hdr = re.search(r"\*([^\*\n]*MANDI[^\*\n]*)\*", body, re.I)
+            if not m_hdr:
+                m_alt = re.search(r"\*([A-Z\s]+?\((?:UTTARPARDESH|UTTAR PRADESH|UP|HARYANA|PUNJAB|MP)\))\*", body, re.I)
+                if m_alt and any(k in body_upper for k in ("PADDY", "COMBINED", "HATH")):
+                    m_hdr = m_alt
+            if not m_hdr and any(k in body_upper for k in ("PADDY", "COMBINED", "HATH")):
+                for m_cand in re.finditer(r"\*([^\*\n]{3,55})\*", body):
+                    if match_mandi(m_cand.group(1)):
+                        m_hdr = m_cand
+                        break
+            if m_hdr:
+                matched = match_mandi(m_hdr.group(1).strip())
+                if matched:
+                    sections.append((matched[0], matched[1], lines))
 
-                        probe = ln
-                        if not re.search(r"\b[2-6]\d{3}\b", ln) and idx + 1 < len(lines):
-                            nxt = lines[idx + 1]
-                            if not any(other in nxt for other in ("1718", "1121", "1509", "1401", "1847", "1885")):
-                                probe = ln + " " + nxt
-
-                        # Remove variety & 2020-2039 year tokens before extracting 4-digit prices so 1718/1509/2027 aren't mistaken for prices
-                        cleaned_probe = re.sub(r"\(\s*20\d{2}\s*\)", " ", probe)
-                        cleaned_probe = re.sub(r"\b(1718|1121|1509|1401|1847|1885|1692|202\d|203\d)\b", " ", cleaned_probe)
-                        # Strip arrival bag numbers if accidentally on same line
-                        cleaned_probe = re.sub(r"\d+\s*BAGS.*", "", cleaned_probe, flags=re.I)
-                        prices = [int(p) for p in re.findall(r"\b([2-6]\d{3})\b", cleaned_probe)]
-                        if not prices:
-                            continue
-                        p_min = float(min(prices))
-                        p_max = float(max(prices))
-                        if p_max - p_min > 1200:
-                            p_min = p_max - 300.0
-                        # Modal in North Indian mandi boli sits ~62% toward top FAQ quality lot
-                        p_modal = round(p_min * 0.38 + p_max * 0.62, 1)
-                        delta = extract_price_delta(probe)
-                        paddy_quotes.append({
-                            "quote_date": iso_date,
-                            "mandi_code": mandi_code,
-                            "mandi_name": mandi_meta["name"],
-                            "state": mandi_meta["state"],
-                            "region": mandi_meta["region"],
-                            "is_western_up": mandi_meta["is_western_up"],
-                            "variety": var,
-                            "harvest_type": htype,
-                            "crop_age": "OLD" if "OLD" in lu else "NEW",
-                            "min_price": p_min,
-                            "max_price": p_max,
-                            "modal_price": p_modal,
-                            "price_change": delta,
-                            "arrival_bags": arr_bags,
-                            "quality_note": "EU-Pass / Pesticide Free" if "EU" in body_upper else ("Organic" if "ORGANIC" in lu else "FAQ Standard"),
-                            "source": source_tag,
-                        })
-                continue
+        if sections:
+            for m_code, m_meta, sec_lns in sections:
+                sec_dt = parse_whatsapp_date(ts_date, "\n".join(sec_lns)) if any("DATED" in x.upper() for x in sec_lns) else iso_date
+                paddy_quotes.extend(
+                    _extract_paddy_from_section(
+                        sec_lns,
+                        "\n".join(sec_lns).upper(),
+                        sec_dt,
+                        m_code,
+                        m_meta,
+                        source_tag,
+                    )
+                )
+            continue
 
         # 4. Check Rice Market Reports & Confirmed Exporter Deals ("KE VYAPAR HUYE" / "REPORT")
         is_vyapar = any(k in body_upper for k in ("VYAPAR HUA", "VYAPAR HUYE", "DEAL", "CONCLUDED"))

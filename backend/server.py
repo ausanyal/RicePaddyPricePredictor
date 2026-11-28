@@ -18,6 +18,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, Optional, Tuple
 
+from .cloud_state import decode_base64_image, ocr_whatsapp_images
 from .database import (
     DB_PATH,
     DB_WRITE_LOCK,
@@ -26,6 +27,7 @@ from .database import (
     ingest_live_whatsapp_text,
     persist_live_market_updates,
     rebuild_database,
+    sync_cloud_state_if_enabled,
 )
 from .forecaster import (
     build_full_intelligence_snapshot,
@@ -41,6 +43,7 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FRONTEND_DIR = os.path.join(BASE_DIR, "frontend")
 FRONTEND_REALPATH = os.path.realpath(FRONTEND_DIR)
 MAX_BODY_BYTES = 2 * 1024 * 1024  # 2 MiB max JSON payload
+MAX_IMAGE_BODY_BYTES = 18 * 1024 * 1024  # 18 MiB max multi-screenshot OCR payload
 VALID_VARIETIES = ("1718", "1121", "1509")
 VALID_ASSET_TYPES = ("paddy_combine", "rice_sella", "rice_golden_sella")
 
@@ -370,7 +373,7 @@ class BasmatiRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _read_json_body(self) -> Dict[str, Any]:
+    def _read_request_body_raw(self, max_bytes: int) -> bytes:
         raw_len = (self.headers.get("Content-Length", "0") or "0").strip()
         try:
             length = int(raw_len)
@@ -378,11 +381,17 @@ class BasmatiRequestHandler(BaseHTTPRequestHandler):
             raise ValueError("Invalid Content-Length header") from exc
         if length < 0:
             raise ValueError("Content-Length must be >= 0")
-        if length > MAX_BODY_BYTES:
-            raise PayloadTooLargeError(f"Request body exceeds {MAX_BODY_BYTES} bytes limit")
+        if length > max_bytes:
+            raise PayloadTooLargeError(f"Request body exceeds {max_bytes} bytes limit")
         if length == 0:
+            return b""
+        return self.rfile.read(length)
+
+    def _read_json_body(self, max_bytes: int = MAX_BODY_BYTES) -> Dict[str, Any]:
+        raw_bytes = self._read_request_body_raw(max_bytes)
+        if not raw_bytes:
             return {}
-        raw = self.rfile.read(length).decode("utf-8", errors="replace")
+        raw = raw_bytes.decode("utf-8", errors="replace")
         parsed = json.loads(raw) if raw.strip() else {}
         if not isinstance(parsed, dict):
             raise ValueError("JSON body must be an object")
@@ -476,13 +485,69 @@ class BasmatiRequestHandler(BaseHTTPRequestHandler):
         self.wfile.write(content)
 
     def do_POST(self) -> None:
-        global _CACHED_LIVE_FEEDS
+        global _CACHED_BASE_SNAPSHOT, _CACHED_LIVE_FEEDS
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)
 
+        if path == "/api/webhook/whatsapp":
+            expected_tok = (os.environ.get("WHATSAPP_WEBHOOK_TOKEN") or "").strip()
+            if expected_tok:
+                supplied_tok = (
+                    self.headers.get("X-Webhook-Token")
+                    or (qs.get("token", [""])[0] if qs.get("token") else "")
+                ).strip()
+                if supplied_tok != expected_tok:
+                    self._send_json({"error": "Invalid webhook token"}, status=401)
+                    return
+            try:
+                raw_b = self._read_request_body_raw(MAX_BODY_BYTES)
+                ctype = (self.headers.get("Content-Type") or "").lower()
+                if "application/x-www-form-urlencoded" in ctype:
+                    form = urllib.parse.parse_qs(raw_b.decode("utf-8", errors="replace"))
+                    msg_text = str((form.get("Body") or form.get("text") or form.get("message") or [""])[0]).strip()
+                else:
+                    body_obj = json.loads(raw_b.decode("utf-8", errors="replace")) if raw_b.strip() else {}
+                    if not isinstance(body_obj, dict):
+                        raise ValueError("Webhook payload must be a JSON object or form body")
+                    msg_text = str(body_obj.get("text") or body_obj.get("Body") or body_obj.get("message") or "").strip()
+                if not msg_text:
+                    self._send_json({"error": "Missing WhatsApp message text/Body"}, status=400)
+                    return
+                summary = ingest_live_whatsapp_text(msg_text, DB_PATH)
+                has_new = bool(
+                    summary["paddy_extracted"] > 0
+                    or summary["rice_extracted"] > 0
+                    or summary["events_extracted"] > 0
+                )
+                if has_new:
+                    db_stats = get_db_source_stats(DB_PATH)
+                    with _CACHE_LOCK:
+                        _CACHED_BASE_SNAPSHOT = None
+                        if _CACHED_LIVE_FEEDS is not None:
+                            wa_meta = _CACHED_LIVE_FEEDS.setdefault("sources", {}).setdefault("whatsapp_local", {})
+                            wa_meta["status"] = "live"
+                            wa_meta["synced_at"] = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                            wa_meta["as_of_date"] = db_stats["latest_whatsapp_date"]
+                            wa_meta["detail"] = (
+                                f"SQLite WhatsApp/broker corpus ({db_stats['whatsapp_quote_count']} quotes; "
+                                f"{db_stats['live_drop_count']} live drops)"
+                            )
+                            wa_meta["error"] = None
+                            wa_meta["records_count"] = db_stats["whatsapp_quote_count"]
+                self._send_json({"ok": True, "ingestion": summary})
+                return
+            except PayloadTooLargeError as exc:
+                self.close_connection = True
+                self._send_json({"error": str(exc)}, status=413)
+                return
+            except Exception as exc:
+                self._send_json({"error": f"Webhook ingestion error: {exc}"}, status=400)
+                return
+
+        body_limit = MAX_IMAGE_BODY_BYTES if path == "/api/ingest-whatsapp-image" else MAX_BODY_BYTES
         try:
-            data = self._read_json_body()
+            data = self._read_json_body(max_bytes=body_limit)
         except PayloadTooLargeError as exc:
             self.close_connection = True
             self._send_json({"error": str(exc)}, status=413)
@@ -650,6 +715,67 @@ class BasmatiRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"ingestion": summary, "snapshot": snap})
             return
 
+        if path == "/api/ingest-whatsapp-image":
+            raw_imgs = data.get("images")
+            if not isinstance(raw_imgs, list) or not raw_imgs:
+                self._send_json({"error": "Please upload or paste at least one WhatsApp screenshot image."}, status=400)
+                return
+            if len(raw_imgs) > 10:
+                self._send_json({"error": "Maximum 10 screenshots allowed per upload."}, status=400)
+                return
+            try:
+                moisture, bardana, target_fob, freight_port = _parse_arb_fob_params(qs, data)
+                decoded_imgs = [
+                    decode_base64_image(img_s)
+                    for img_s in raw_imgs
+                    if isinstance(img_s, str) and img_s.strip()
+                ]
+                if not decoded_imgs:
+                    raise ValueError("No valid base64 screenshot payloads received")
+                ocr_text = ocr_whatsapp_images(decoded_imgs)
+                if not ocr_text.strip():
+                    raise ValueError("Could not read text from screenshot(s); please try a clearer image")
+                summary = ingest_live_whatsapp_text(ocr_text, DB_PATH)
+            except (TypeError, ValueError, RuntimeError) as exc:
+                self._send_json({"error": f"Screenshot OCR ingestion error: {exc}"}, status=400)
+                return
+
+            has_new = bool(
+                summary["paddy_extracted"] > 0
+                or summary["rice_extracted"] > 0
+                or summary["events_extracted"] > 0
+            )
+            if has_new:
+                db_stats = get_db_source_stats(DB_PATH)
+                with _CACHE_LOCK:
+                    if _CACHED_LIVE_FEEDS is not None:
+                        sources = _CACHED_LIVE_FEEDS.setdefault("sources", {})
+                        wa_meta = sources.setdefault("whatsapp_local", {})
+                        wa_meta["status"] = "live"
+                        wa_meta["synced_at"] = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                        wa_meta["as_of_date"] = db_stats["latest_whatsapp_date"]
+                        wa_meta["detail"] = (
+                            f"SQLite WhatsApp/broker corpus ({db_stats['whatsapp_quote_count']} quotes; "
+                            f"{db_stats['live_drop_count']} live drops)"
+                        )
+                        wa_meta["error"] = None
+                        wa_meta["records_count"] = db_stats["whatsapp_quote_count"]
+            cluster = str(data.get("cluster") or qs.get("cluster", ["aligarh"])[0] or "aligarh").strip().lower()
+            selected_variety = _optional_variety(
+                data.get("active_variety") or data.get("variety") or qs.get("variety", [""])[0]
+            )
+            snap = get_cached_snapshot(
+                cluster=cluster,
+                force_retrain=has_new,
+                moisture=moisture,
+                bardana=bardana,
+                target_fob=target_fob,
+                freight_port=freight_port,
+                selected_variety=selected_variety,
+            )
+            self._send_json({"ocr_text": ocr_text, "ingestion": summary, "snapshot": snap})
+            return
+
         if path == "/api/sync-live":
             try:
                 moisture, bardana, target_fob, freight_port = _parse_arb_fob_params(qs, data)
@@ -738,6 +864,7 @@ class BasmatiRequestHandler(BaseHTTPRequestHandler):
                     conn.commit()
                 finally:
                     conn.close()
+                sync_cloud_state_if_enabled(DB_PATH)
             cluster = str(data.get("cluster") or qs.get("cluster", ["aligarh"])[0] or "aligarh").strip().lower()
             selected_variety = _optional_variety(
                 data.get("active_variety") or data.get("variety") or qs.get("variety", [""])[0]
@@ -785,6 +912,7 @@ class BasmatiRequestHandler(BaseHTTPRequestHandler):
                     conn.commit()
                 finally:
                     conn.close()
+                sync_cloud_state_if_enabled(DB_PATH)
             cluster = (qs.get("cluster", ["aligarh"])[0] or "aligarh").strip().lower()
             selected_variety = _optional_variety(
                 qs.get("active_variety", [""])[0] or qs.get("variety", [""])[0]

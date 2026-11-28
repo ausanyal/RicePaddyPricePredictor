@@ -13,6 +13,12 @@ import sqlite3
 import threading
 from typing import Any, Dict, List, Optional
 
+from .cloud_state import (
+    download_gcs_state,
+    get_active_gcs_bucket,
+    redact_sensitive_numbers,
+    upload_gcs_state,
+)
 from .historical_scraper import build_continuous_western_up_series, ramadan_restock_impulse
 from .parser import parse_whatsapp_corpus
 
@@ -139,10 +145,14 @@ def init_schema(conn: sqlite3.Connection) -> None:
             source TEXT NOT NULL,
             paddy_count INTEGER NOT NULL DEFAULT 0,
             rice_count INTEGER NOT NULL DEFAULT 0,
-            event_count INTEGER NOT NULL DEFAULT 0
+            event_count INTEGER NOT NULL DEFAULT 0,
+            raw_text TEXT
         );
         """
     )
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(ingested_messages)").fetchall()}
+    if "raw_text" not in cols:
+        conn.execute("ALTER TABLE ingested_messages ADD COLUMN raw_text TEXT;")
     conn.commit()
 
 
@@ -197,7 +207,18 @@ def _rebuild_database_unlocked(force: bool = False, db_path: str = DB_PATH) -> D
     else:
         parsed = {"paddy_quotes": [], "rice_quotes": [], "market_events": []}
 
-    paddy_quotes = parsed.get("paddy_quotes", [])
+    paddy_quotes = list(parsed.get("paddy_quotes", []))
+    apmc_seed_quotes = list(seed_payload.get("apmc_seed_quotes") or [])
+    if apmc_seed_quotes:
+        seen_pq = {
+            (q["quote_date"], q["mandi_code"], q["variety"], q["harvest_type"], round(float(q["modal_price"]), 1))
+            for q in paddy_quotes
+        }
+        for aq in apmc_seed_quotes:
+            akey = (aq["quote_date"], aq["mandi_code"], aq["variety"], aq["harvest_type"], round(float(aq["modal_price"]), 1))
+            if akey not in seen_pq:
+                seen_pq.add(akey)
+                paddy_quotes.append(aq)
     rice_quotes = parsed.get("rice_quotes", [])
     events = parsed.get("market_events", [])
 
@@ -303,7 +324,110 @@ def _rebuild_database_unlocked(force: bool = False, db_path: str = DB_PATH) -> D
         "events": len(events) + len(SEEDED_REGIME_EVENTS),
     }
     conn.close()
+
+    # Restore durable user-ingested WhatsApp drops & Godown stacks from Cloud Storage when running on Cloud Run
+    restored = restore_cloud_state_if_enabled(db_path=db_path)
+    if restored.get("drops_replayed"):
+        stats["cloud_drops_restored"] = int(restored["drops_replayed"])
     return stats
+
+
+def sync_cloud_state_if_enabled(db_path: str = DB_PATH) -> bool:
+    """Persist all live WhatsApp drops and inventory_lots to GCS when active for canonical DB_PATH."""
+    bucket = get_active_gcs_bucket(db_path, DB_PATH)
+    if not bucket:
+        return False
+    with DB_WRITE_LOCK:
+        conn = get_connection(db_path)
+        try:
+            init_schema(conn)
+            drops = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT content_hash, ingested_at, source, raw_text FROM ingested_messages WHERE raw_text IS NOT NULL AND raw_text != '' ORDER BY ingested_at ASC"
+                ).fetchall()
+            ]
+            lots = [
+                dict(r)
+                for r in conn.execute("SELECT * FROM inventory_lots ORDER BY id ASC").fetchall()
+            ]
+        finally:
+            conn.close()
+
+    payload = {
+        "version": 1,
+        "updated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "whatsapp_drops": [
+            {
+                "content_hash": d["content_hash"],
+                "ingested_at": d["ingested_at"],
+                "source": d["source"],
+                "raw_text": redact_sensitive_numbers(d["raw_text"] or ""),
+            }
+            for d in drops
+        ],
+        "inventory_lots": lots,
+    }
+    return upload_gcs_state(bucket, payload)
+
+
+def restore_cloud_state_if_enabled(db_path: str = DB_PATH) -> Dict[str, int]:
+    """Replay durable WhatsApp drops and inventory_lots from GCS on container startup."""
+    bucket = get_active_gcs_bucket(db_path, DB_PATH)
+    if not bucket:
+        return {"drops_replayed": 0, "lots_restored": 0}
+    state = download_gcs_state(bucket)
+    if not state:
+        return {"drops_replayed": 0, "lots_restored": 0}
+
+    drops_replayed = 0
+    for drop in state.get("whatsapp_drops") or []:
+        raw_t = str((drop or {}).get("raw_text") or "").strip()
+        if not raw_t:
+            continue
+        try:
+            res = _ingest_live_whatsapp_text_unlocked(raw_t, db_path=db_path, sync_cloud=False)
+            if not res.get("duplicate_skipped"):
+                drops_replayed += 1
+        except Exception:
+            continue
+
+    saved_lots = state.get("inventory_lots")
+    lots_restored = 0
+    if isinstance(saved_lots, list) and len(saved_lots) > 0:
+        conn = get_connection(db_path)
+        try:
+            init_schema(conn)
+            conn.execute("DELETE FROM inventory_lots;")
+            for lt in saved_lots:
+                if not isinstance(lt, dict):
+                    continue
+                conn.execute(
+                    """
+                    INSERT INTO inventory_lots (
+                        created_at, lot_code, variety, asset_type, mandi_origin,
+                        quantity_qtl, buy_price_qtl, buy_date, moisture_pct, notes
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        str(lt.get("created_at") or dt.datetime.now().isoformat(timespec="seconds")),
+                        str(lt.get("lot_code") or "LOT-1"),
+                        str(lt.get("variety") or "1718"),
+                        str(lt.get("asset_type") or "paddy_combine"),
+                        str(lt.get("mandi_origin") or "Khair Mandi (UP)"),
+                        float(lt.get("quantity_qtl") or 1000.0),
+                        float(lt.get("buy_price_qtl") or 4450.0),
+                        str(lt.get("buy_date") or dt.date.today().isoformat()),
+                        float(lt.get("moisture_pct") or 15.0),
+                        str(lt.get("notes") or ""),
+                    ),
+                )
+                lots_restored += 1
+            conn.commit()
+        finally:
+            conn.close()
+
+    return {"drops_replayed": drops_replayed, "lots_restored": lots_restored}
 
 
 def ensure_contiguous_daily_master_series(
@@ -375,13 +499,18 @@ def ingest_live_whatsapp_text(raw_text: str, db_path: str = DB_PATH) -> Dict[str
     """
     Real-time ingestion endpoint when the mill owner pastes new WhatsApp broker dispatches.
     Deduplicates by SHA-256 content hash and row-level natural keys, bounds future dates,
-    fills calendar gaps contiguously, updates daily_master_series, and returns summary.
+    fills calendar gaps contiguously, updates daily_master_series, syncs durable Cloud Storage
+    state when running on Cloud Run, and returns summary.
     """
     with DB_WRITE_LOCK:
-        return _ingest_live_whatsapp_text_unlocked(raw_text, db_path=db_path)
+        return _ingest_live_whatsapp_text_unlocked(raw_text, db_path=db_path, sync_cloud=True)
 
 
-def _ingest_live_whatsapp_text_unlocked(raw_text: str, db_path: str = DB_PATH) -> Dict[str, Any]:
+def _ingest_live_whatsapp_text_unlocked(
+    raw_text: str,
+    db_path: str = DB_PATH,
+    sync_cloud: bool = True,
+) -> Dict[str, Any]:
     parsed = parse_whatsapp_corpus(raw_text, source_tag="live_broker_drop")
     max_date = max_allowed_market_date()
     for item in (*parsed["paddy_quotes"], *parsed["rice_quotes"]):
@@ -590,8 +719,8 @@ def _ingest_live_whatsapp_text_unlocked(raw_text: str, db_path: str = DB_PATH) -
         conn.execute(
             """
             INSERT OR REPLACE INTO ingested_messages (
-                content_hash, ingested_at, source, paddy_count, rice_count, event_count
-            ) VALUES (?, ?, ?, ?, ?, ?)
+                content_hash, ingested_at, source, paddy_count, rice_count, event_count, raw_text
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 content_hash,
@@ -600,16 +729,21 @@ def _ingest_live_whatsapp_text_unlocked(raw_text: str, db_path: str = DB_PATH) -
                 len(p_quotes),
                 len(r_quotes),
                 len(evs),
+                redact_sensitive_numbers(norm_text),
             ),
         )
 
         conn.commit()
+        persisted_cloud = False
+        if sync_cloud and (p_quotes or r_quotes or evs):
+            persisted_cloud = sync_cloud_state_if_enabled(db_path=db_path)
         return {
             "paddy_extracted": len(p_quotes),
             "rice_extracted": len(r_quotes),
             "events_extracted": len(evs),
             "affected_dates": affected_dates,
             "duplicate_skipped": False,
+            "persisted_cloud": persisted_cloud,
             "sample_paddy": p_quotes[:8],
             "sample_rice": r_quotes[:8],
         }
@@ -758,7 +892,10 @@ def _persist_live_market_updates_unlocked(
                     up_p = [
                         float(q["modal_price"]) - (0.0 if q["harvest_type"] == "COMBINED" else 310.0)
                         for q in new_paddy
-                        if q["quote_date"] == d_str and q["variety"] == var and q["is_western_up"]
+                        if q["quote_date"] == d_str
+                        and q["variety"] == var
+                        and q["is_western_up"]
+                        and str(q.get("source") or "") not in ("kisandeals_apmc", "kisandeals_apmc_generic")
                     ]
                     bell_p = [
                         float(q["modal_price"]) - (0.0 if q["harvest_type"] == "COMBINED" else 310.0)

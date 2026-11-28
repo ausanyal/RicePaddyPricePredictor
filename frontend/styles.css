@@ -1345,6 +1345,43 @@ body:has(dialog[open]) {
   cursor: pointer;
 }
 
+.screenshot-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  padding: 0.85rem 1rem;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  cursor: pointer;
+  text-align: center;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.screenshot-dropzone:hover,
+.screenshot-dropzone.drag-active {
+  border-color: var(--gold-bright);
+  background: color-mix(in srgb, var(--gold-soft) 35%, var(--bg-elevated));
+}
+
+.screenshot-dropzone.has-files {
+  border-style: solid;
+  border-color: var(--bull);
+}
+
+.dropzone-title {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.dropzone-sub {
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
 .btn-close {
   background: transparent;
   border: none;

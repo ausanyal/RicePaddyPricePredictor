@@ -1494,35 +1494,144 @@ function initBindings() {
     document.getElementById("txtWhatsappInput").value = text;
   });
 
+  // Multi-screenshot queue (file picker, drag-and-drop, and Cmd+V / Ctrl+V clipboard paste)
+  let queuedScreenshotFiles = [];
+  const dropzone = document.getElementById("screenshotDropzone");
+  const imgInput = document.getElementById("inpWhatsappImages");
+  const queueStatus = document.getElementById("screenshotQueueStatus");
+
+  const updateScreenshotQueueUi = () => {
+    if (!dropzone || !queueStatus) return;
+    if (queuedScreenshotFiles.length > 0) {
+      dropzone.classList.add("has-files");
+      const names = queuedScreenshotFiles.map((f) => f.name || "screenshot.png").slice(0, 3).join(", ");
+      const more = queuedScreenshotFiles.length > 3 ? ` +${queuedScreenshotFiles.length - 3} more` : "";
+      queueStatus.textContent = `${queuedScreenshotFiles.length} screenshot(s) ready for OCR (${names}${more}) — click "Parse, Save & Retrain Forecasts"`;
+    } else {
+      dropzone.classList.remove("has-files");
+      queueStatus.textContent = "Select up to 10 screenshots at once; OCR extracts all mandis & rates automatically";
+    }
+  };
+
+  const stageImageFiles = (fileList) => {
+    const imgs = [...(fileList || [])].filter((f) => f && f.type && f.type.startsWith("image/"));
+    if (!imgs.length) return;
+    queuedScreenshotFiles = [...queuedScreenshotFiles, ...imgs].slice(0, 10);
+    updateScreenshotQueueUi();
+  };
+
+  if (imgInput) {
+    imgInput.addEventListener("change", (e) => stageImageFiles(e.target.files));
+  }
+  if (dropzone) {
+    ["dragenter", "dragover"].forEach((evName) => {
+      dropzone.addEventListener(evName, (e) => {
+        e.preventDefault();
+        dropzone.classList.add("drag-active");
+      });
+    });
+    ["dragleave", "drop"].forEach((evName) => {
+      dropzone.addEventListener(evName, (e) => {
+        e.preventDefault();
+        dropzone.classList.remove("drag-active");
+      });
+    });
+    dropzone.addEventListener("drop", (e) => stageImageFiles(e.dataTransfer?.files));
+  }
+
+  ingestDialog.addEventListener("paste", (e) => {
+    const items = [...(e.clipboardData?.items || [])];
+    const imgFiles = items
+      .filter((it) => it.kind === "file" && it.type.startsWith("image/"))
+      .map((it) => it.getAsFile())
+      .filter(Boolean);
+    if (imgFiles.length > 0) {
+      e.preventDefault();
+      stageImageFiles(imgFiles);
+      showToast(`Staged ${imgFiles.length} pasted WhatsApp screenshot(s) for OCR.`);
+    }
+  });
+
+  const btnClearIngest = document.getElementById("btnClearIngest");
+  if (btnClearIngest) {
+    btnClearIngest.addEventListener("click", () => {
+      queuedScreenshotFiles = [];
+      if (imgInput) imgInput.value = "";
+      document.getElementById("txtWhatsappInput").value = "";
+      document.getElementById("ingestResultBox").hidden = true;
+      updateScreenshotQueueUi();
+    });
+  }
+
+  const readFileAsDataUrl = (file) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("Failed to read screenshot file"));
+    reader.readAsDataURL(file);
+  });
+
+  // Auto-open ingest modal if launched via mobile PWA Web Share Target (?shared_text=...)
+  const bootParams = new URLSearchParams(window.location.search);
+  const sharedText = (bootParams.get("shared_text") || "").trim();
+  if (sharedText) {
+    document.getElementById("txtWhatsappInput").value = sharedText;
+    ingestDialog.showModal();
+  }
+
   document.getElementById("ingestForm").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const raw = document.getElementById("txtWhatsappInput").value.trim();
-    if (!raw) return;
+    const txtEl = document.getElementById("txtWhatsappInput");
+    const raw = txtEl.value.trim();
+    if (!raw && queuedScreenshotFiles.length === 0) {
+      showToast("Please upload/paste a WhatsApp screenshot or paste message text.");
+      return;
+    }
     const submitBtn = document.getElementById("btnSubmitIngest");
     submitBtn.disabled = true;
-    submitBtn.textContent = "Parsing & Retraining...";
+    submitBtn.textContent = queuedScreenshotFiles.length > 0 ? "Running OCR & Retraining..." : "Parsing & Retraining...";
     try {
-      const res = await fetch("/api/ingest-whatsapp", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: raw, ...getActiveArbFobParams(), active_variety: state.variety }),
-      });
+      let res;
+      if (queuedScreenshotFiles.length > 0) {
+        const b64Images = await Promise.all(queuedScreenshotFiles.map(readFileAsDataUrl));
+        res = await fetch("/api/ingest-whatsapp-image", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ images: b64Images, ...getActiveArbFobParams(), active_variety: state.variety }),
+        });
+      } else {
+        res = await fetch("/api/ingest-whatsapp", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: raw, ...getActiveArbFobParams(), active_variety: state.variety }),
+        });
+      }
       if (!res.ok) {
         throw new Error(await readErrorMessage(res));
       }
       const data = await res.json();
+      if (data.ocr_text) {
+        txtEl.value = data.ocr_text;
+      }
+      queuedScreenshotFiles = [];
+      if (imgInput) imgInput.value = "";
+      updateScreenshotQueueUi();
+
       await applyUpdatedSnapshot(data.snapshot);
       const box = document.getElementById("ingestResultBox");
       const ing = data.ingestion;
-      box.textContent = `Parsed ${ing.paddy_extracted} Mandi Paddy quotes & ${ing.rice_extracted} Rice deals across [${ing.affected_dates.join(", ")}] — all 9 Western UP forecast curves retrained!`;
+      const sampleMandis = [...new Set((ing.sample_paddy || []).map((q) => q.mandi_name))];
+      const mandiNote = sampleMandis.length ? ` (${sampleMandis.join(", ")})` : "";
+      const dupNote = ing.duplicate_skipped ? " [Already ingested earlier — deduplicated]" : "";
+      const cloudNote = ing.persisted_cloud ? " · Permanently saved to Cloud Storage" : " · Saved to SQLite";
+      box.textContent = `Parsed ${ing.paddy_extracted} Mandi Paddy quotes${mandiNote} & ${ing.rice_extracted} Rice deals across [${(ing.affected_dates || []).join(", ") || "current window"}]${dupNote}${cloudNote}.`;
       box.hidden = false;
-      showToast("WhatsApp dispatch ingested & forecasts updated!");
+      showToast("WhatsApp rates ingested, persisted & forecasts updated!");
     } catch (err) {
       if (err?.name === "AbortError") return;
       showToast(`WhatsApp ingest failed: ${err.message}`);
     } finally {
       submitBtn.disabled = false;
-      submitBtn.textContent = "Parse & Retrain Forecasts";
+      submitBtn.textContent = "Parse, Save & Retrain Forecasts";
     }
   });
 

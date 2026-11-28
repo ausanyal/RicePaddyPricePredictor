@@ -1,0 +1,18 @@
+{
+  "name": "DhanyaQuant UP — Basmati Rice & Paddy Intelligence",
+  "short_name": "DhanyaQuant UP",
+  "description": "Western UP Rice Mill Decision Terminal for 1718, 1121 & 1509 Combine Paddy, Sella & Golden Sella.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b111e",
+  "theme_color": "#0b111e",
+  "share_target": {
+    "action": "/",
+    "method": "GET",
+    "params": {
+      "title": "shared_title",
+      "text": "shared_text",
+      "url": "shared_url"
+    }
+  }
+}

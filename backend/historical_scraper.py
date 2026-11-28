@@ -57,8 +57,15 @@ LIVE_API_SOURCE_TAGS = frozenset({
     "agmarknet_data_gov",
     "agmarknet_historical",
     "commodityonline_up",
+    "kisandeals_apmc",
+    "kisandeals_apmc_generic",
     "sntc_live",
     "ncdex_spot",
+})
+
+LOWER_DOAB_APMC_SOURCES = frozenset({
+    "kisandeals_apmc",
+    "kisandeals_apmc_generic",
 })
 
 # Approximate Islamic Ramadan Start Dates (2023 - 2028) for Hijri Pre-Ramadan Restocking Curve
@@ -159,6 +166,8 @@ def build_continuous_western_up_series(
                 obs_up_bags[d_str] += int(q["arrival_bags"])
 
         if q["is_western_up"]:
+            if q_src in LOWER_DOAB_APMC_SOURCES:
+                continue
             if q["harvest_type"] == "COMBINED":
                 obs_up_comb[(d_str, var)].append(float(q["modal_price"]))
             else:
@@ -464,7 +473,12 @@ def refresh_seed_archive(
     and optional historical mandi prices (data.gov.in if DATA_GOV_API_KEY is set).
     Never copies raw unredacted phone numbers or .env secrets into the seed archive.
     """
-    from .live_sources import fetch_historical_fx, fetch_historical_mandi, fetch_historical_weather
+    from .live_sources import (
+        fetch_historical_fx,
+        fetch_historical_mandi,
+        fetch_historical_weather,
+        fetch_live_mandi_public,
+    )
     from .parser import parse_whatsapp_corpus
 
     base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -518,9 +532,23 @@ def refresh_seed_archive(
         merged_mandi.update(fetched_mandi)
         seed_data["historical_mandi"] = merged_mandi
 
+    # Seed verified Lower-Doab UP APMC quotes (<= baseline WhatsApp frontier) so cold starts include Bharthana/Etawah/Auraiya
+    wa_max_date = max(
+        (str(q.get("quote_date") or "") for q in (seed_data.get("paddy_quotes") or []) if not str(q.get("source") or "").startswith("kisandeals_")),
+        default="2026-11-27",
+    )
+    live_apmc = fetch_live_mandi_public(timeout_sec=min(timeout_sec, 5.0))
+    apmc_seed = [
+        q for q in (live_apmc.get("quotes") or [])
+        if str(q.get("quote_date") or "") <= wa_max_date
+    ]
+    if apmc_seed:
+        seed_data["apmc_seed_quotes"] = apmc_seed
+
     seed_data["seed_metadata"] = {
         "refreshed_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "paddy_quotes_count": len(seed_data.get("paddy_quotes") or []),
+        "apmc_seed_quotes_count": len(seed_data.get("apmc_seed_quotes") or []),
         "rice_quotes_count": len(seed_data.get("rice_quotes") or []),
         "market_events_count": len(seed_data.get("market_events") or []),
         "historical_fx_days": len(seed_data.get("historical_fx") or {}),
