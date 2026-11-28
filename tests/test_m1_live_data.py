@@ -911,9 +911,11 @@ FRESH ARRIVAL 15000 BAGS AROUND
                 # Ensure phone numbers were redacted before cloud upload
                 self.assertNotIn("86193-06785", saved_store["payload"]["whatsapp_drops"][0]["raw_text"])
 
-                # Simulate container cold-start / new Cloud Run deployment wiping local disk
+                # Simulate Dockerfile pre-built SQLite image booting in Cloud Run (rebuild_database(force=False))
                 os.remove(prod_sim_db)
-                rebuilt = rebuild_database(force=True, db_path=prod_sim_db)
+                with mock.patch.dict(os.environ, {"GCS_STATE_BUCKET": "off"}):
+                    rebuild_database(force=True, db_path=prod_sim_db)
+                rebuilt = rebuild_database(force=False, db_path=prod_sim_db)
                 self.assertEqual(rebuilt.get("cloud_drops_restored"), 1)
                 snap_restored = build_full_intelligence_snapshot("aligarh", db_path=prod_sim_db)
                 self.assertEqual(snap_restored["latest_market_date"], "2026-11-28")

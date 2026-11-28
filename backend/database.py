@@ -192,10 +192,19 @@ def _rebuild_database_unlocked(force: bool = False, db_path: str = DB_PATH) -> D
 
     existing = conn.execute("SELECT COUNT(*) AS c FROM daily_master_series").fetchone()["c"]
     if existing > 0 and not force:
-        paddy_c = conn.execute("SELECT COUNT(*) AS c FROM paddy_quotes").fetchone()["c"]
-        rice_c = conn.execute("SELECT COUNT(*) AS c FROM rice_quotes").fetchone()["c"]
         conn.close()
-        return {"master_rows": existing, "paddy_quotes": paddy_c, "rice_quotes": rice_c}
+        restored = restore_cloud_state_if_enabled(db_path=db_path)
+        conn2 = get_connection(db_path)
+        try:
+            paddy_c = conn2.execute("SELECT COUNT(*) AS c FROM paddy_quotes").fetchone()["c"]
+            rice_c = conn2.execute("SELECT COUNT(*) AS c FROM rice_quotes").fetchone()["c"]
+            master_c = conn2.execute("SELECT COUNT(*) AS c FROM daily_master_series").fetchone()["c"]
+        finally:
+            conn2.close()
+        out_stats = {"master_rows": master_c, "paddy_quotes": paddy_c, "rice_quotes": rice_c}
+        if restored.get("drops_replayed"):
+            out_stats["cloud_drops_restored"] = int(restored["drops_replayed"])
+        return out_stats
 
     conn.executescript(
         """
