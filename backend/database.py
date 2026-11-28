@@ -24,6 +24,7 @@ from .parser import parse_whatsapp_corpus
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DB_PATH = os.path.join(BASE_DIR, "data", "basmati_intelligence.db")
+CANONICAL_PROD_DB_PATH = DB_PATH
 RAW_WHATSAPP_PATH = os.path.join(
     BASE_DIR, "data", "raw", "WhatsApp Chat with INTERNATIONAL SMS (C).txt"
 )
@@ -31,6 +32,18 @@ SEED_GZ_PATH = os.path.join(BASE_DIR, "data", "seed_market_data.json.gz")
 MAX_WHATSAPP_FUTURE_DAYS = 30
 MIN_MARKET_DATE = dt.date(2020, 1, 1)
 DB_WRITE_LOCK = threading.RLock()
+_DB_EPOCH = 1
+
+
+def get_db_epoch() -> int:
+    return _DB_EPOCH
+
+
+def bump_db_epoch() -> int:
+    global _DB_EPOCH
+    with DB_WRITE_LOCK:
+        _DB_EPOCH += 1
+        return _DB_EPOCH
 
 
 def max_allowed_market_date() -> dt.date:
@@ -317,6 +330,7 @@ def _rebuild_database_unlocked(force: bool = False, db_path: str = DB_PATH) -> D
         )
 
     conn.commit()
+    bump_db_epoch()
     stats = {
         "master_rows": len(master_rows),
         "paddy_quotes": len(paddy_quotes),
@@ -334,7 +348,7 @@ def _rebuild_database_unlocked(force: bool = False, db_path: str = DB_PATH) -> D
 
 def sync_cloud_state_if_enabled(db_path: str = DB_PATH) -> bool:
     """Persist all live WhatsApp drops and inventory_lots to GCS when active for canonical DB_PATH."""
-    bucket = get_active_gcs_bucket(db_path, DB_PATH)
+    bucket = get_active_gcs_bucket(db_path, CANONICAL_PROD_DB_PATH)
     if not bucket:
         return False
     with DB_WRITE_LOCK:
@@ -373,7 +387,7 @@ def sync_cloud_state_if_enabled(db_path: str = DB_PATH) -> bool:
 
 def restore_cloud_state_if_enabled(db_path: str = DB_PATH) -> Dict[str, int]:
     """Replay durable WhatsApp drops and inventory_lots from GCS on container startup."""
-    bucket = get_active_gcs_bucket(db_path, DB_PATH)
+    bucket = get_active_gcs_bucket(db_path, CANONICAL_PROD_DB_PATH)
     if not bucket:
         return {"drops_replayed": 0, "lots_restored": 0}
     state = download_gcs_state(bucket)
@@ -734,6 +748,8 @@ def _ingest_live_whatsapp_text_unlocked(
         )
 
         conn.commit()
+        if p_quotes or r_quotes or evs:
+            bump_db_epoch()
         persisted_cloud = False
         if sync_cloud and (p_quotes or r_quotes or evs):
             persisted_cloud = sync_cloud_state_if_enabled(db_path=db_path)
@@ -965,6 +981,8 @@ def _persist_live_market_updates_unlocked(
                     affected_dates.append(d_str)
 
         conn.commit()
+        if new_paddy or new_rice or series_rows_updated > 0:
+            bump_db_epoch()
     finally:
         conn.close()
 

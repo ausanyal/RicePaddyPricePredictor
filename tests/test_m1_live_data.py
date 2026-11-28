@@ -899,6 +899,7 @@ FRESH ARRIVAL 15000 BAGS AROUND
         with tempfile.TemporaryDirectory() as tmpdir:
             prod_sim_db = os.path.join(tmpdir, "prod_sim.db")
             with mock.patch.object(db_mod, "DB_PATH", prod_sim_db), \
+                 mock.patch.object(db_mod, "CANONICAL_PROD_DB_PATH", prod_sim_db), \
                  mock.patch.dict(os.environ, {"GCS_STATE_BUCKET": "test-bucket"}), \
                  mock.patch("backend.database.upload_gcs_state", side_effect=fake_upload), \
                  mock.patch("backend.database.download_gcs_state", side_effect=fake_download):

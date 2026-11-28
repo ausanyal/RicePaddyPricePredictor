@@ -1262,16 +1262,26 @@ def compute_mandi_arbitrage_table(
         if max_pq and max_pq["md"]
         else (dt.date.today() - dt.timedelta(days=30)).isoformat()
     )
-    # Pull most recent quote per mandi within rolling 30-day active window, preferring variety-specific
-    # quotes over generic APMC "Basmati" fallbacks when a mandi has a recent variety-specific print.
+    # Pull most recent quote per mandi (and generic-APMC tier) within rolling 30-day active window via index
     rows = conn.execute(
         """
         SELECT pq.*
         FROM paddy_quotes pq
-        WHERE pq.variety = ? AND pq.quote_date >= ? AND pq.quote_date <= ?
+        INNER JOIN (
+            SELECT mandi_code,
+                   (source = 'kisandeals_apmc_generic') AS is_gen,
+                   MAX(quote_date) AS max_d
+            FROM paddy_quotes
+            WHERE variety = ? AND quote_date >= ? AND quote_date <= ?
+            GROUP BY mandi_code, is_gen
+        ) latest
+        ON pq.mandi_code = latest.mandi_code
+           AND (pq.source = 'kisandeals_apmc_generic') = latest.is_gen
+           AND pq.quote_date = latest.max_d
+        WHERE pq.variety = ?
         ORDER BY pq.is_western_up DESC, pq.quote_date DESC, pq.id DESC
         """,
-        (variety, window_start, max_quote_cap),
+        (variety, window_start, max_quote_cap, variety),
     ).fetchall()
 
     hath_discount = 310.0 if variety == "1718" else (325.0 if variety == "1121" else 335.0)

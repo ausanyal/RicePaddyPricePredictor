@@ -23,6 +23,7 @@ from .database import (
     DB_PATH,
     DB_WRITE_LOCK,
     get_connection,
+    get_db_epoch,
     get_db_source_stats,
     ingest_live_whatsapp_text,
     persist_live_market_updates,
@@ -81,6 +82,7 @@ LIVE_SYNC_TTL_SECONDS = int(os.environ.get("LIVE_SYNC_TTL_SECONDS", "1200"))
 _CACHE_LOCK = threading.Lock()
 _SYNC_LOCK = threading.Lock()
 _CACHED_BASE_SNAPSHOT: Optional[Dict[str, Any]] = None
+_CACHED_SNAPSHOT_EPOCH: int = 0
 _CACHED_LIVE_FEEDS: Optional[Dict[str, Any]] = None
 _LAST_LIVE_SYNC_AT: float = 0.0
 
@@ -215,17 +217,27 @@ def get_cached_snapshot(
     target_fob: Optional[float] = None,
     freight_port: float = 520.0,
     selected_variety: Optional[str] = None,
+    min_db_epoch: Optional[int] = None,
 ) -> Dict[str, Any]:
-    global _CACHED_BASE_SNAPSHOT, _CACHED_LIVE_FEEDS
+    global _CACHED_BASE_SNAPSHOT, _CACHED_SNAPSHOT_EPOCH, _CACHED_LIVE_FEEDS
     if cluster not in CLUSTER_LABELS:
         cluster = "aligarh"
 
     if live_feeds_override is None and _CACHED_LIVE_FEEDS is None:
         _perform_live_sync(timeout_sec=2.0, refresh_mode="startup")
 
+    req_epoch = get_db_epoch() if min_db_epoch is None else int(min_db_epoch)
+
     with _CACHE_LOCK:
-        if _CACHED_BASE_SNAPSHOT is None or force_retrain:
+        need_build = (
+            _CACHED_BASE_SNAPSHOT is None
+            or _CACHED_SNAPSHOT_EPOCH < req_epoch
+            or (force_retrain and min_db_epoch is None)
+        )
+        if need_build:
+            snap_epoch = get_db_epoch()
             _CACHED_BASE_SNAPSHOT = build_full_intelligence_snapshot("aligarh", DB_PATH)
+            _CACHED_SNAPSHOT_EPOCH = snap_epoch
 
         # Clone shallow top-level and dynamically overlay cluster/moisture/bardana/export/lots without mutating cache
         base = dict(_CACHED_BASE_SNAPSHOT)
@@ -366,12 +378,15 @@ class BasmatiRequestHandler(BaseHTTPRequestHandler):
 
     def _send_json(self, payload: Any, status: int = 200) -> None:
         body = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
 
     def _read_request_body_raw(self, max_bytes: int) -> bytes:
         raw_len = (self.headers.get("Content-Length", "0") or "0").strip()
@@ -703,6 +718,7 @@ class BasmatiRequestHandler(BaseHTTPRequestHandler):
             selected_variety = _optional_variety(
                 data.get("active_variety") or data.get("variety") or qs.get("variety", [""])[0]
             )
+            post_ingest_epoch = get_db_epoch()
             snap = get_cached_snapshot(
                 cluster=cluster,
                 force_retrain=has_new,
@@ -711,6 +727,7 @@ class BasmatiRequestHandler(BaseHTTPRequestHandler):
                 target_fob=target_fob,
                 freight_port=freight_port,
                 selected_variety=selected_variety,
+                min_db_epoch=post_ingest_epoch,
             )
             self._send_json({"ingestion": summary, "snapshot": snap})
             return
@@ -787,7 +804,9 @@ class BasmatiRequestHandler(BaseHTTPRequestHandler):
             selected_variety = _optional_variety(
                 data.get("active_variety") or data.get("variety") or qs.get("variety", [""])[0]
             )
-            force_retrain = bool(persist_stats["data_changed"] or data.get("force"))
+            force_explicit = bool(data.get("force"))
+            force_retrain = bool(persist_stats["data_changed"] or force_explicit)
+            post_sync_epoch = get_db_epoch()
             snap = get_cached_snapshot(
                 cluster=cluster,
                 force_retrain=force_retrain,
@@ -797,6 +816,7 @@ class BasmatiRequestHandler(BaseHTTPRequestHandler):
                 target_fob=target_fob,
                 freight_port=freight_port,
                 selected_variety=selected_variety,
+                min_db_epoch=(None if force_explicit else post_sync_epoch),
             )
             self._send_json({
                 "live_feeds": snap["live_feeds"],
