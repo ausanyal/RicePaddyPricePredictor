@@ -1,0 +1,10 @@
+.git
+.gitignore
+__pycache__
+*.pyc
+.DS_Store
+.env
+data/raw
+data/*.db
+data/*.db-wal
+data/*.db-shm

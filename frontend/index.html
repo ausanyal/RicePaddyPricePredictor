@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>DhanyaQuant UP — Basmati Paddy &amp; Sella Price Intelligence Terminal</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Sticky Top Command Bar -->
+  <header class="topbar">
+    <div class="topbar-brand">
+      <div class="brand-emblem" aria-hidden="true">DQ</div>
+      <div>
+        <div class="brand-title-row">
+          <h1 class="brand-title">DhanyaQuant <span class="accent-gold">UP</span></h1>
+          <span class="live-pill"><span class="pulse-dot"></span> Western UP GI Belt</span>
+        </div>
+        <p class="brand-subtitle">Basmati Combine Paddy, Creamy Sella &amp; Golden Sella Forecasting · Crush Parity &amp; Mandi Arbitrage</p>
+      </div>
+    </div>
+
+    <div class="topbar-controls">
+      <label class="cluster-picker">
+        <span class="control-label">Mill Gate Location</span>
+        <select id="clusterSelect" aria-label="Select Western UP Mill Gate Cluster">
+          <option value="aligarh">Aligarh / Khair / Hathras Belt</option>
+          <option value="bulandshahr">Ghaziabad / Hapur / Bulandshahr Belt</option>
+          <option value="mathura">Mathura / Kosi Kalan Belt</option>
+          <option value="bareilly">Bareilly / Sambhal / Shahjahanpur Belt</option>
+        </select>
+      </label>
+
+      <button type="button" id="btnOpenIngest" class="btn btn-gold">
+        <span aria-hidden="true">+</span> Ingest WhatsApp Mandi SMS
+      </button>
+
+      <button type="button" id="btnSyncLive" class="btn btn-outline">
+        <span id="syncIcon" aria-hidden="true">↻</span> Sync Web &amp; Weather
+      </button>
+
+      <button type="button" id="btnThemeToggle" class="btn btn-icon" title="Toggle Dark / Daylight Mandi Mode" aria-label="Toggle color theme">
+        ◐
+      </button>
+    </div>
+  </header>
+
+  <!-- Macro & Weather Telemetry Strip -->
+  <section class="telemetry-strip" aria-label="Live Macro and Weather Indicators">
+    <div class="telemetry-item">
+      <span class="tel-label">USD / INR Export FX</span>
+      <strong id="telFx" class="tel-val tabular">₹92.99</strong>
+      <span id="telFxNote" class="tel-badge positive">FOB Supportive</span>
+    </div>
+    <div class="telemetry-item">
+      <span class="tel-label">Ramadan 2027 Countdown</span>
+      <strong id="telRamadan" class="tel-val tabular">73 Days</strong>
+      <span class="tel-badge gold">Peak Gulf Restock Window</span>
+    </div>
+    <div class="telemetry-item">
+      <span class="tel-label">Western UP 7D Weather</span>
+      <strong id="telWeather" class="tel-val tabular">26.4°C · 0 mm Rain</strong>
+      <span id="telMoisture" class="tel-sub">FAQ Moisture 14.5–15.8%</span>
+    </div>
+    <div class="telemetry-item">
+      <span class="tel-label">Ingested Market Corpus</span>
+      <strong id="telCorpus" class="tel-val tabular">4,457 Quotes</strong>
+      <span id="telMandis" class="tel-sub">25 UP Mandis · 2023–2026</span>
+    </div>
+  </section>
+
+  <main class="workspace">
+    <!-- Executive All-Variety Signal Matrix (1718, 1121, 1509) -->
+    <section class="section-block" aria-labelledby="matrixHeading">
+      <div class="section-header">
+        <div>
+          <h2 id="matrixHeading">Executive Variety Signal Matrix — Western UP Basis</h2>
+          <p class="section-desc">Click any variety card below to drill into its 90-day conformal forecast fan, boiler crush simulator, and mandi landed-cost arbitrage.</p>
+        </div>
+        <div class="as-of-tag">Market Close Anchor: <strong id="asOfDate" class="tabular">2026-11-27</strong></div>
+      </div>
+
+      <div id="varietyCardsGrid" class="variety-grid">
+        <!-- Populated dynamically by app.js -->
+      </div>
+    </section>
+
+    <!-- Primary Forecast Chart + Horizon Table + Causal Drivers -->
+    <section class="section-block cockpit-grid" aria-labelledby="forecastHeading">
+      <div class="card chart-panel">
+        <div class="chart-toolbar">
+          <div>
+            <div class="eyebrow" id="chartEyebrow">PUSA BASMATI 1718 · WESTERN UP</div>
+            <h2 id="forecastHeading" class="panel-title">Multi-Horizon Price Forecast &amp; Conformal Probability Fan</h2>
+          </div>
+
+          <div class="segmented-group" role="tablist" aria-label="Target Asset">
+            <button type="button" class="seg-btn active" data-asset="paddy_combine_up">Combine Paddy</button>
+            <button type="button" class="seg-btn" data-asset="rice_sella_up">Creamy / White Sella</button>
+            <button type="button" class="seg-btn" data-asset="rice_golden_sella_up">Golden Sella</button>
+          </div>
+        </div>
+
+        <div class="chart-subbar">
+          <div class="segmented-group compact" role="group" aria-label="Historical Window">
+            <button type="button" class="range-btn active" data-range="90">Kharif 90D + 90D Forecast</button>
+            <button type="button" class="range-btn" data-range="365">1Y Cycle + 90D Forecast</button>
+            <button type="button" class="range-btn" data-range="1420">Full 2023–2027 Regimes</button>
+          </div>
+
+          <div class="chart-legend">
+            <span class="leg-item"><i class="leg-swatch hist"></i> Historical Spot</span>
+            <span class="leg-item" id="bellLegendWrap"><i class="leg-swatch bell"></i> HR/Narela Bellwether</span>
+            <span class="leg-item"><i class="leg-swatch pred"></i> Ensemble P50 Forecast</span>
+            <span class="leg-item"><i class="leg-swatch band"></i> P10–P90 Conformal Band</span>
+          </div>
+        </div>
+
+        <div class="canvas-wrap">
+          <canvas id="priceForecastCanvas" width="960" height="400" aria-label="Historical and 90-day predicted price chart"></canvas>
+          <div id="chartTooltip" class="chart-tooltip" hidden></div>
+        </div>
+
+        <!-- Actionable Procurement / Sales Verdict Banner -->
+        <div id="verdictBanner" class="verdict-banner">
+          <div class="verdict-badge" id="verdictBadge">ACCUMULATE PADDY NOW</div>
+          <p id="verdictRationale" class="verdict-text"></p>
+        </div>
+      </div>
+
+      <!-- Right Column: Horizon Ladder + Driver Attribution Waterfall -->
+      <div class="side-stack">
+        <div class="card">
+          <h3 class="card-title">Calibrated Forecast Ladder (<span id="ladderAssetName">Combine Paddy</span>)</h3>
+          <p class="card-subtitle">Out-of-sample Split Conformal P10 (Bear) / P50 (Base) / P90 (Bull) in ₹/Quintal</p>
+          <div class="table-scroll">
+            <table class="data-table compact-table">
+              <thead>
+                <tr>
+                  <th scope="col">Horizon</th>
+                  <th scope="col" class="num">P10 Bear</th>
+                  <th scope="col" class="num">P50 Base</th>
+                  <th scope="col" class="num">P90 Bull</th>
+                  <th scope="col" class="num">Expected Δ</th>
+                </tr>
+              </thead>
+              <tbody id="horizonTableBody" class="tabular"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title">30-Day Causal Driver Attribution</h3>
+          <p class="card-subtitle">Exact ₹/Quintal push/pull decomposing why the 30-day model moves from spot</p>
+          <div id="driversList" class="drivers-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Milling Forward Crush & Boiler Switch Optimizer (Creamy Sella vs Golden Sella) -->
+    <section class="section-block" aria-labelledby="crushHeading">
+      <div class="section-header">
+        <div>
+          <div class="eyebrow">RICE MILL UNIT ECONOMICS · SORTEX + PARBOILING PLANT</div>
+          <h2 id="crushHeading">Paddy-to-Rice "Forward Crush" &amp; Boiler Line Optimizer (<span id="crushVarLabel">1718</span>)</h2>
+          <p class="section-desc">Compares milling Combine Paddy into <strong>White/Creamy Sella</strong> vs. <strong>Golden Sella</strong> including Head Rice, Tibar/Dubar/Mogra brokens, Rice Bran, Husk, UP Mandi Shulk, and Bank CC Carry.</p>
+        </div>
+        <div id="mundraNetbackBadge" class="netback-pill tabular"></div>
+      </div>
+
+      <div class="crush-layout">
+        <!-- Interactive Mill Parameters Controls -->
+        <form id="crushForm" class="card crush-controls" onsubmit="return false;">
+          <div class="crush-controls-header">
+            <h3 class="card-title">Mill Gate Costing &amp; Outturn Controls</h3>
+            <button type="button" id="btnResetCrush" class="btn-link">Reset to <span id="resetVarTag">1718</span> Defaults</button>
+          </div>
+
+          <div class="control-grid">
+            <label class="field">
+              <span>Combine Paddy Buy Rate (₹/Qtl)</span>
+              <input type="number" id="inpPaddyPrice" step="10" min="2000" max="9000" required class="tabular" />
+            </label>
+            <label class="field">
+              <span>Target Horizon Realization</span>
+              <select id="inpCrushHorizon">
+                <option value="spot">Spot Sale (Immediate Turn)</option>
+                <option value="30d" selected>Buy Paddy Today → Sell Rice in 30D (P50)</option>
+                <option value="60d">Buy Paddy Today → Sell Rice in 60D (P50)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Arrival Paddy Moisture (%)</span>
+              <input type="number" id="inpMoisture" step="0.2" min="12" max="24" value="15.8" required class="tabular" />
+            </label>
+            <label class="field">
+              <span>UP Mandi Shulk + Cess (%)</span>
+              <input type="number" id="inpMandiTax" step="0.1" min="0" max="6" value="2.0" required class="tabular" />
+            </label>
+            <label class="field">
+              <span>Arthiya Commission / Dami (%)</span>
+              <input type="number" id="inpArthiya" step="0.1" min="0" max="5" value="1.5" required class="tabular" />
+            </label>
+            <label class="field">
+              <span>Bank CC Limit Interest (% p.a.)</span>
+              <input type="number" id="inpCcRate" step="0.25" min="0" max="20" value="10.5" required class="tabular" />
+            </label>
+            <label class="field">
+              <span>Creamy Sella Head Rice Yield (%)</span>
+              <input type="number" id="inpSellaHead" step="0.5" min="30" max="62" value="45.5" required class="tabular" />
+            </label>
+            <label class="field">
+              <span>Golden Sella Head Rice Yield (%)</span>
+              <input type="number" id="inpGoldenHead" step="0.5" min="30" max="62" value="46.8" required class="tabular" />
+            </label>
+          </div>
+        </form>
+
+        <!-- Side-by-Side Boiler Output Cards -->
+        <div id="crushComparisonCards" class="crush-cards-wrap">
+          <!-- Rendered by app.js -->
+        </div>
+      </div>
+    </section>
+
+    <!-- Western UP Mandi Landed-Cost Arbitrage Scanner -->
+    <section class="section-block" aria-labelledby="mandiHeading">
+      <div class="section-header">
+        <div>
+          <div class="eyebrow">SPATIAL PROCUREMENT INTELLIGENCE · COMBINE HARVEST PARITY</div>
+          <h2 id="mandiHeading">Western UP Mandi Landed-Cost Arbitrage (<span id="arbVarLabel">1718</span>)</h2>
+          <p class="section-desc">Live comparison of Combine Paddy rates across Western UP mandis vs. Narela, Karnal &amp; Bundi bellwethers — net of truck freight, hamali, and mandi fees to your selected mill gate.</p>
+        </div>
+
+        <div class="filter-row">
+          <label class="toggle-chip">
+            <input type="checkbox" id="chkUpOnly" />
+            <span>Show Western UP Mandis Only</span>
+          </label>
+          <input type="search" id="inpMandiSearch" class="search-input" placeholder="Filter mandi or district..." aria-label="Filter mandis" />
+        </div>
+      </div>
+
+      <div class="card table-card">
+        <div class="table-scroll">
+          <table class="data-table sortable-table" id="mandiArbTable">
+            <thead>
+              <tr>
+                <th scope="col" data-sort="mandi_name">Mandi &amp; District</th>
+                <th scope="col" data-sort="quote_date">Last Print</th>
+                <th scope="col">Price Basis</th>
+                <th scope="col" class="num" data-sort="arrival_bags">Arrival (Bags)</th>
+                <th scope="col" class="num" data-sort="combine_modal_qtl">Combine Modal</th>
+                <th scope="col" class="num" data-sort="distance_km">Dist &amp; Freight</th>
+                <th scope="col" class="num" data-sort="landed_mill_gate_qtl">Landed Mill Gate</th>
+                <th scope="col" class="num" data-sort="vs_up_avg_inr">vs. UP Avg</th>
+                <th scope="col">Procurement Signal</th>
+              </tr>
+            </thead>
+            <tbody id="mandiTableBody" class="tabular"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Godown Inventory & Bank CC Carry Optimizer -->
+    <section class="section-block" aria-labelledby="godownHeading">
+      <div class="section-header">
+        <div>
+          <div class="eyebrow">WORKING CAPITAL &amp; STOCK RELEASE TIMING</div>
+          <h2 id="godownHeading">Godown Stack Tracker &amp; Bank CC Carry Optimizer</h2>
+          <p class="section-desc">Tracks each physical stack's accrued 10.5% CC interest + storage carry against our 60-day ensemble forecast to flag whether holding beats financing cost.</p>
+        </div>
+        <button type="button" id="btnOpenAddLot" class="btn btn-outline">+ Add Godown Stack</button>
+      </div>
+
+      <div class="card table-card">
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Stack / Lot</th>
+                <th scope="col">Variety &amp; Grade</th>
+                <th scope="col">Origin</th>
+                <th scope="col" class="num">Qty (Qtl)</th>
+                <th scope="col" class="num">Buy Rate</th>
+                <th scope="col" class="num">Accrued Carry</th>
+                <th scope="col" class="num">Spot MTM</th>
+                <th scope="col" class="num">Net P&amp;L (₹ Lakh)</th>
+                <th scope="col" class="num">60D Forecast Edge</th>
+                <th scope="col">Action Signal</th>
+                <th scope="col"></th>
+              </tr>
+            </thead>
+            <tbody id="inventoryTableBody" class="tabular"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bottom Dual Grid: Live Exporter Vyapar Tape + Walk-Forward Backtest Scorecard -->
+    <section class="section-block dual-bottom-grid">
+      <div class="card">
+        <div class="card-header-flex">
+          <div>
+            <div class="eyebrow">WHATSAPP DISPATCH STREAM · KE VYAPAR HUYE</div>
+            <h3 class="card-title">Confirmed Exporter Rice Deals &amp; KETT Quotes</h3>
+          </div>
+          <span class="pill-count tabular" id="dealsCountBadge">45 Deals</span>
+        </div>
+        <div class="deal-tape" id="dealTapeList"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header-flex">
+          <div>
+            <div class="eyebrow">SCIENTIFIC HONESTY &amp; WALK-FORWARD VALIDATION</div>
+            <h3 class="card-title">Out-of-Sample Model Backtest Audit (<span id="btVarTitle">1718</span>)</h3>
+          </div>
+          <span class="pill-count positive">Zero Look-Ahead Leakage</span>
+        </div>
+        <p class="card-subtitle">Evaluated strictly out-of-time on held-out 2026 harvest windows against a Naive Random-Walk baseline.</p>
+
+        <div class="table-scroll">
+          <table class="data-table compact-table">
+            <thead>
+              <tr>
+                <th scope="col">Series</th>
+                <th scope="col" class="num">14D MAPE</th>
+                <th scope="col" class="num">RMSE vs Naive</th>
+                <th scope="col" class="num">Dir. Hit %</th>
+                <th scope="col" class="num">P10–P90 Cov.</th>
+              </tr>
+            </thead>
+            <tbody id="backtestTableBody" class="tabular"></tbody>
+          </table>
+        </div>
+
+        <div class="bt-canvas-wrap">
+          <div class="bt-caption">14-Day Ahead Walk-Forward Predicted vs. Actual Realized (<span id="btAssetCaption">Combine Paddy</span>)</div>
+          <canvas id="backtestCanvas" width="520" height="190" aria-label="Walk-forward backtest chart"></canvas>
+        </div>
+
+        <h4 class="sub-heading">Key Macro &amp; Policy Regime Timeline</h4>
+        <div id="eventsTimeline" class="events-timeline"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal 1: Live WhatsApp Mandi / Broker SMS Feed Ingestor -->
+  <dialog id="ingestDialog" closedby="any" class="modal-dialog">
+    <form method="dialog" class="modal-shell" id="ingestForm">
+      <div class="modal-header">
+        <div>
+          <div class="eyebrow">REAL-TIME WHATSAPP NLP PARSER</div>
+          <h3>Ingest Live WhatsApp Mandi or Broker Dispatch</h3>
+        </div>
+        <button type="button" class="btn-close" data-close-dialog="ingestDialog" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-help">Paste one or more messages from <strong>INTERNATIONAL SMS SERVICE</strong>, Naya Bazar brokers, or Western UP arthiyas (or upload a fresh WhatsApp <code>.txt</code> export). Our parser extracts mandi rates, arrival bags, Sella/Golden deals, updates SQLite, and retrains all 9 forecast curves immediately.</p>
+        <div class="modal-actions-inline">
+          <button type="button" id="btnLoadSampleSms" class="btn btn-outline btn-sm">Load Sample Western UP Live SMS</button>
+          <label class="btn btn-outline btn-sm file-btn">
+            Upload WhatsApp .txt
+            <input type="file" id="inpWhatsappFile" accept=".txt" hidden />
+          </label>
+        </div>
+        <textarea id="txtWhatsappInput" rows="10" required placeholder="*KHAIR MANDI-UP {खैर मंडी उत्तरप्रदेश}*&#10;1718 PADDY COMBINED 4550-4720+(40)&#10;1509 PADDY COMBINED 4380-4510+(25)&#10;FRESH ARRIVAL 18000 BAGS AROUND"></textarea>
+        <div id="ingestResultBox" class="ingest-result" hidden></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline" data-close-dialog="ingestDialog">Cancel</button>
+        <button type="submit" id="btnSubmitIngest" class="btn btn-gold">Parse &amp; Retrain Forecasts</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal 2: Add Godown Inventory Stack -->
+  <dialog id="addLotDialog" closedby="any" class="modal-dialog">
+    <form method="dialog" class="modal-shell" id="addLotForm">
+      <div class="modal-header">
+        <div>
+          <div class="eyebrow">MILL INVENTORY &amp; WORKING CAPITAL</div>
+          <h3>Add Physical Godown Paddy / Rice Stack</h3>
+        </div>
+        <button type="button" class="btn-close" data-close-dialog="addLotDialog" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body control-grid">
+        <label class="field">
+          <span>Stack / Godown Code</span>
+          <input type="text" id="lotCode" value="GODOWN-C1" required />
+        </label>
+        <label class="field">
+          <span>Basmati Variety</span>
+          <select id="lotVariety">
+            <option value="1718">1718 Basmati</option>
+            <option value="1121">1121 Basmati</option>
+            <option value="1509">1509 Basmati</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Stock Type</span>
+          <select id="lotAssetType">
+            <option value="paddy_combine">Combine Paddy (Dhan)</option>
+            <option value="rice_sella">White / Creamy Sella Rice</option>
+            <option value="rice_golden_sella">Golden Sella Rice</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Mandi / Mill Line Origin</span>
+          <input type="text" id="lotOrigin" value="Khair Mandi (Aligarh)" required />
+        </label>
+        <label class="field">
+          <span>Quantity (Quintals)</span>
+          <input type="number" id="lotQty" value="2500" min="10" step="50" required class="tabular" />
+        </label>
+        <label class="field">
+          <span>Purchase / Cost Rate (₹/Qtl)</span>
+          <input type="number" id="lotBuyPrice" value="4580" min="1500" step="10" required class="tabular" />
+        </label>
+        <label class="field">
+          <span>Procurement Date</span>
+          <input type="date" id="lotBuyDate" value="2026-11-20" required />
+        </label>
+        <label class="field">
+          <span>Moisture (%)</span>
+          <input type="number" id="lotMoisture" value="15.4" min="10" max="24" step="0.1" required class="tabular" />
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline" data-close-dialog="addLotDialog">Cancel</button>
+        <button type="submit" class="btn btn-gold">Save Stack &amp; Calculate CC Carry</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toastBanner" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+# Python & OS artifacts
+__pycache__/
+*.py[cod]
+.DS_Store
+.env
+*.env
+
+# Raw unredacted WhatsApp chat exports & local runtime SQLite DB
+# (Clean anonymized seed data/seed_market_data.json.gz IS tracked for Cloud Run builds)
+data/raw/
+data/*.db
+data/*.db-wal
+data/*.db-shm
